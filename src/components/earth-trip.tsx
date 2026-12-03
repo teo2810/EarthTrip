@@ -158,11 +158,17 @@ export function EarthTrip() {
     setFlags(next);
   }
 
+  const placeBad = Boolean(defenseActive && defenseState.placing && defenseState.placeValid === false);
+  // Posizione non valida: cursore «vietato» sulla scena (impostato sul canvas, che ha il suo stile).
+  useEffect(() => {
+    const c = stageRef.current?.querySelector("canvas");
+    if (c) c.style.cursor = placeBad ? "not-allowed" : "";
+  }, [placeBad]);
   const sim = hours !== 0;
   const sel = tel.selection;
 
   return (
-    <main className={["et-root", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : ""].filter(Boolean).join(" ")}>
+    <main className={["et-root", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : "", placeBad ? "is-place-bad" : ""].filter(Boolean).join(" ")}>
       <div ref={stageRef} className="et-stage" />
       {!ready && !error ? <div className="et-boot">Sincronizzazione effemeridi</div> : null}
       {error ? (
@@ -853,7 +859,44 @@ function IconRain() {
   );
 }
 
+function IconModeBurst() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7h4M4 12h7M4 17h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M13 7h7M15 12h5M13 17h7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" opacity="0.55" />
+    </svg>
+  );
+}
+function IconModePierce() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 12h18M16 7l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9" cy="12" r="2.6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+function IconModeSlow() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M12 7v5l3 2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+function IconModeBlast() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="2.4" fill="currentColor" />
+      <circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2.4" />
+    </svg>
+  );
+}
+
 const OFFER_ICON: Record<string, () => ReactNode> = {
+  "mode-raffica": IconModeBurst,
+  "mode-perforante": IconModePierce,
+  "mode-rallentante": IconModeSlow,
+  "mode-esplosiva": IconModeBlast,
   "life-heal": IconHeart,
   "up-hull": IconHull,
   "info-laser": IconLaser,
@@ -942,6 +985,24 @@ type HudState = {
   bossHint?: { angle: number; warn?: boolean; tele?: boolean } | null;
   placing?: string | null;
   placeMsg?: string;
+  placeLocked?: boolean;
+  placeValid?: boolean;
+  placeTouch?: boolean;
+  placeCost?: number;
+  placeAnchor?: { x: number; y: number } | null;
+  turretPanel?: {
+    index: number;
+    total: number;
+    kind: string;
+    name: string;
+    mode: string | null;
+    modeName: string | null;
+    note: string;
+    target: string;
+    stats: { k: string; v: string }[];
+    targets: { id: string; name: string; hint: string; selected: boolean }[];
+    cards: ShopCard[];
+  } | null;
   guns?: { id: string; name: string; level: number; selected: boolean }[];
   tabs?: ShopTab[];
   bossTele?: { angle: number; left: number } | null;
@@ -1077,6 +1138,33 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
   useFocusTrap(guideRef, guide);
   useFocusTrap(shopRef, shopOpen, freezeShop ? () => buy("shop-close") : undefined);
   useFocusTrap(pauseRef, paused, () => buy("unpause"));
+  const tpRef = useRef<HTMLElement>(null);
+  const chipRef = useRef<HTMLDivElement>(null);
+  const goRef = useRef<HTMLButtonElement>(null);
+  const tp = state.turretPanel ?? null;
+  const placeValid = state.placeValid !== false;
+  // Desktop (puntatore fine): con la posizione fissata Conferma e Annulla stanno accanto alla torretta; sul telefono resta la barra in basso.
+  const chip = Boolean(placing && state.placeLocked && !state.placeTouch && state.placeAnchor);
+  useFocusTrap(tpRef, Boolean(tp) && !guide, () => buy("tpanel-close"));
+  useFocusTrap(chipRef, chip, () => buy("place-no"));
+  // Tastiera nel piazzamento: Invio conferma (se valido), Esc annulla.
+  useEffect(() => {
+    if (!placing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !chip) {
+        e.preventDefault();
+        buy("place-no");
+      } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+        if (state.placeLocked && placeValid) {
+          e.preventDefault();
+          buy("place-ok");
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placing, chip, state.placeLocked, placeValid]);
   /** Schede dello shop: frecce sinistra/destra, Home e Fine spostano la scheda attiva (tabindex mobile). */
   const onTabKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
     const i = tabs.findIndex((t) => t.key === tab?.key);
@@ -1178,16 +1266,117 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
           <small>{`0x${Math.floor(state.bossTele.left * 4095).toString(16).padStart(3, "0").toUpperCase()} · ${Math.round(state.bossTele.left * 100)}%`}</small>
         </div>
       ) : null}
-      {placing ? (
-        <div className="et-place-bar">
-          <p>{state.placeMsg || "Trascina intorno alla Terra"}</p>
-          <button type="button" className="is-go" disabled={state.placeMsg === "Troppo vicina"} onClick={() => buy("place-ok")}>
-            Piazza
-          </button>
-          <button type="button" onClick={() => buy("place-no")}>
-            Annulla
-          </button>
-        </div>
+      {placing ? (() => {
+        const touch = Boolean(state.placeTouch);
+        const verb = touch ? "trascina" : "clicca";
+        const goLabel = state.placeLocked && !placeValid ? "Troppo vicina" : `Conferma${state.placeCost ? ` · ${state.placeCost}` : ""}`;
+        const goOff = !state.placeLocked || !placeValid;
+        const msg = !state.placeLocked
+          ? touch ? "Tocca o trascina intorno alla Terra" : "Muovi il mouse e clicca per fissare la posizione"
+          : !placeValid
+            ? `Troppo vicina a un'altra torretta · ${verb} per spostare`
+            : `Posizione fissata · ${verb} per spostare`;
+        const tone = state.placeLocked ? (placeValid ? " is-locked" : " is-bad") : "";
+        if (chip && state.placeAnchor) {
+          const vw = typeof window === "undefined" ? 1280 : window.innerWidth;
+          const vh = typeof window === "undefined" ? 800 : window.innerHeight;
+          const w = Math.min(272, vw - 16);
+          const x = Math.min(Math.max(state.placeAnchor.x, 8 + w / 2), vw - 8 - w / 2);
+          const above = state.placeAnchor.y > vh - 120;
+          return (
+            <div
+              ref={chipRef}
+              className={`et-place-chip${tone}${above ? " is-above" : ""}`}
+              style={{ left: `${x}px`, top: `${state.placeAnchor.y}px` }}
+              role="group"
+              aria-label="Conferma posizione torretta"
+            >
+              <p aria-live="polite">{placeValid ? "Posizione fissata" : "Troppo vicina a un'altra torretta"}</p>
+              <div>
+                <button type="button" className="is-go" data-autofocus ref={goRef} disabled={goOff} onClick={() => buy("place-ok")}>
+                  {goLabel}
+                </button>
+                <button type="button" onClick={() => buy("place-no")}>
+                  Annulla
+                </button>
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div className={`et-place-bar${tone}`}>
+            <p aria-live="polite">{msg}</p>
+            <button type="button" className="is-go" disabled={goOff} onClick={() => buy("place-ok")}>
+              {goLabel}
+            </button>
+            <button type="button" onClick={() => buy("place-no")}>
+              Annulla
+            </button>
+          </div>
+        );
+      })() : null}
+      {tp && !guide ? (
+        <section className="et-tpanel" role="dialog" aria-label={`Torretta: ${tp.name} ${tp.index + 1}`} ref={tpRef}>
+          <div className="et-grip" aria-hidden="true" />
+          <header>
+            <div>
+              <h2>{tp.name}</h2>
+              <span className="et-tpanel-sub">Torretta {tp.index + 1} di {tp.total} · {exp} punti</span>
+            </div>
+            <button type="button" className="et-icon-btn" aria-label="Chiudi pannello torretta" onClick={() => buy("tpanel-close")}>
+              <X />
+            </button>
+          </header>
+          <dl className="et-tstats">
+            {tp.stats.map((st) => (
+              <div key={st.k}>
+                <dt>{st.k}</dt>
+                <dd>{st.v}</dd>
+              </div>
+            ))}
+          </dl>
+          <h3 className="et-tpanel-h">Bersaglio</h3>
+          <div
+            className="et-ttarget"
+            role="radiogroup"
+            aria-label="Bersaglio della torretta"
+            onKeyDown={(e) => {
+              const grp = e.currentTarget;
+              const i = tp.targets.findIndex((t) => t.selected);
+              let n = -1;
+              if (e.key === "ArrowRight" || e.key === "ArrowDown") n = (i + 1) % tp.targets.length;
+              else if (e.key === "ArrowLeft" || e.key === "ArrowUp") n = (i - 1 + tp.targets.length) % tp.targets.length;
+              if (n < 0) return;
+              e.preventDefault();
+              buy(`ttarget-${tp.targets[n].id}`);
+              requestAnimationFrame(() => (grp.querySelector(`[data-t="${tp.targets[n].id}"]`) as HTMLElement | null)?.focus());
+            }}
+          >
+            {tp.targets.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="radio"
+                data-t={t.id}
+                aria-checked={t.selected}
+                tabIndex={t.selected ? 0 : -1}
+                className={t.selected ? "is-on" : undefined}
+                onClick={() => buy(`ttarget-${t.id}`)}
+              >
+                {t.name}
+              </button>
+            ))}
+          </div>
+          <p className="et-tpanel-note">{tp.targets.find((t) => t.selected)?.hint}</p>
+          <h3 className="et-tpanel-h">Modalità di fuoco</h3>
+          <p className="et-tpanel-note">{tp.note}</p>
+          <div className="et-tpanel-list">
+            {tp.cards.map((c) => (
+              <ShopCardView key={c.key} card={c} exp={exp} buy={buy} />
+            ))}
+          </div>
+          <p className="et-tpanel-note">Cadenza e Calibro valgono per tutte le torrette e si comprano nello shop a fine ondata.</p>
+        </section>
       ) : null}
       {guide ? (
         <div className="et-modal" role="dialog" aria-modal="true" aria-labelledby="et-guide-title">
