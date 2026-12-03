@@ -31,9 +31,41 @@ export const BALANCE = {
   turrets: {
     max: 10,
     growth: 1.25,
-    cannon: { base: 60, damage: 0.9, cooldown: 0.55, coneDeg: 14 },
+    cannon: { base: 60, damage: 0.9, cooldown: 0.55, coneDeg: 14, range: 16 },
     missile: { base: 100, coneDeg: 4, sweepDeg: 10 },
     mortar: { base: 110, damage: 3.0, cooldown: 2.0, coneDeg: 24, radius: 1.45, reach: 5.8 },
+  },
+
+  /**
+   * Linea di mira e coni (v27): sfumano fino a trasparente alla gittata reale dell'arma (cannone, torretta o testata),
+   * tagliata a maxLen per non uscire dallo schermo. Per tornare alla lunghezza di prima (3,4) basta maxLen: 3.4.
+   */
+  aim: {
+    maxLen: 12,
+    /** Opacità all'inizio del cono / della linea (la torretta, la torretta da piazzare, il mortaio, la linea del cannone). */
+    coneAlpha: 0.4,
+    ghostAlpha: 0.7,
+    mortarAlpha: 0.26,
+    lineAlpha: 0.7,
+    lineWidth: 0.034,
+    /** Anello tratteggiato di gittata intorno alla torretta da piazzare: trattini, spessore (unità), opacità libera / fissata. */
+    ring: { dashes: 72, width: 0.03, alpha: 0.4, alphaLocked: 0.75 },
+  },
+
+  /**
+   * Modalità di fuoco per singola torretta (v27). Una sola per torretta: si compra dal pannello che si apre toccando la torretta.
+   * Cambiarla costa swapFactor × prezzo della nuova (la vecchia si perde); riacquistare la stessa non si può.
+   * damage = moltiplicatore del danno di ogni colpo, cooldown = moltiplicatore dell'intervallo tra i colpi.
+   * Prezzi in linea con lo shop: sblocco di una modalità del cannone 55–150, torretta 60–110 (×1,25 per ogni torretta già piazzata).
+   */
+  turretModes: {
+    swapFactor: 0.6,
+    /** Raggio di tocco su una torretta, in pixel di schermo. */
+    pickPx: 30,
+    raffica: { cost: 110, damage: 0.75, cooldown: 2.0, shots: 3, spacing: 0.1, color: 0xffe14d, kinds: ["cannon", "mortar", "missile"] },
+    perforante: { cost: 130, damage: 0.75, cooldown: 1.0, pierce: 3, color: 0xc77dff, kinds: ["cannon"] },
+    rallentante: { cost: 120, damage: 0.8, cooldown: 1.0, slowFor: 2.4, slowRadius: 0.9, color: 0x9ad7ff, kinds: ["cannon", "mortar", "missile"] },
+    esplosiva: { cost: 150, damage: 0.85, cooldown: 1.0, splash: 0.6, splashFrac: 0.55, blastMult: 1.35, color: 0xff7a3a, kinds: ["cannon", "mortar", "missile"] },
   },
 
   /** Upgrade globali, valgono per tutte le torrette. */
@@ -56,12 +88,12 @@ export const BALANCE = {
    * La testata Singolo è gratuita, le altre si sbloccano una volta per partita.
    */
   missiles: {
-    singolo: { cost: 0, cooldown: 1.35, damage: 2.1, radius: 0 },
-    rada: { cost: 120, cooldown: 1.9, damage: 1.1, radius: 2.0, slowFor: 3.4 },
-    grappolo: { cost: 220, cooldown: 3.0, damage: 0.95, radius: 0.85, bomblets: 5 },
+    singolo: { cost: 0, cooldown: 1.35, damage: 2.1, radius: 0, range: 16 },
+    rada: { cost: 120, cooldown: 1.9, damage: 1.1, radius: 2.0, slowFor: 3.4, range: 14 },
+    grappolo: { cost: 220, cooldown: 3.0, damage: 0.95, radius: 0.85, bomblets: 5, range: 4.35 },
     /** Il colpo diretto fa damage, l'esplosione (40%) non colpisce di nuovo lo stesso nemico. */
-    ricerca: { cost: 320, cooldown: 3.8, damage: 4.6, radius: 0.85 },
-    termobarica: { cost: 450, cooldown: 6.2, damage: 14, radius: 3.4 },
+    ricerca: { cost: 320, cooldown: 3.8, damage: 4.6, radius: 0.85, range: 22 },
+    termobarica: { cost: 450, cooldown: 6.2, damage: 14, radius: 3.4, range: 7.5 },
   },
 
   /**

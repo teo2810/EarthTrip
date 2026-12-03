@@ -1352,7 +1352,8 @@ export function mountEarth(
         continue;
       }
       const world = latLonToThree(label.lat, label.lon, 1.012);
-      if (world.clone().normalize().dot(camN) < 0.22) {
+      // v27: niente etichette vicino al lembo (oltre ~0,92 del raggio proiettato), dove finirebbero nel cielo.
+      if (world.clone().normalize().dot(camN) < 0.4) {
         label.el.style.display = "none";
         continue;
       }
@@ -1578,6 +1579,8 @@ export function mountEarth(
   function goMoon() {
     homeView = false;
     followNorad = null;
+    // v27: cambiando vista la scheda del satellite non resta in primo piano.
+    selectedNorad = null;
     view = "moon";
     const pos = moonPivot.position.clone();
     const cam = pos.clone().add(pos.clone().normalize().multiplyScalar(1.7));
@@ -1589,6 +1592,8 @@ export function mountEarth(
 
   function goGlobal() {
     followNorad = null;
+    selectedNorad = null;
+    selectedMoon = null;
     view = "globe";
     homeView = true;
     startAnim(homePos(), new THREE.Vector3(), 1.15, () => {
@@ -1601,6 +1606,8 @@ export function mountEarth(
   function goSurface() {
     homeView = false;
     followNorad = null;
+    selectedNorad = null;
+    selectedMoon = null;
     if (camera.position.distanceTo(moonPivot.position) < 4) {
       goMoon();
       return;

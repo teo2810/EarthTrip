@@ -1504,7 +1504,7 @@
 .et-buy-acts button { font-size: 0.75rem; }
 .et-def-bar { font-size: 0.75rem; }
 .et-zoom span { font-size: 0.6875rem; }
-.et-lvl { font-size: 0.6875rem; }
+.et-lvl { font-size: 0.75rem; }
 
 /* Pulsante Difendi la Terra: più in basso, non tocca la testata; 44 px anche quando è «Esci» */
 .et-def-toggle {
@@ -1783,3 +1783,162 @@
   .et-bossalert { animation: et-alert-pulse 0.5s ease-in-out infinite alternate; }
 }
 @keyframes et-alert-pulse { from { transform: translateX(-50%) scale(1); } to { transform: translateX(-50%) scale(1.04); } }
+
+/* v27: piazzamento con posizione fissata e pannello delle modalità di fuoco della torretta. */
+.et-place-bar.is-locked { border-color: #3ee0a0; }
+.et-place-bar.is-bad { border-color: #ff4d5e; }
+.et-place-bar.is-locked p { color: #9dffe8; }
+.et-place-bar.is-bad p { color: #ffb3bb; }
+/* Pannello della torretta: su desktop a destra (22rem), su telefono foglio dal basso (70dvh). */
+.et-tpanel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 70dvh;
+  overflow: auto;
+  padding: 0.4rem 0.9rem calc(1rem + env(safe-area-inset-bottom));
+  border: 1px solid #243041;
+  border-bottom: 0;
+  border-radius: 1rem 1rem 0 0;
+  background: #12171ef0;
+  backdrop-filter: blur(18px);
+  pointer-events: auto;
+}
+.et-root.is-shop .et-tpanel { z-index: 41; }
+.et-tpanel .et-grip { flex: none; }
+.et-tpanel header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.6rem; }
+.et-tpanel h2 { margin: 0; font-size: 1.05rem; letter-spacing: -0.02em; }
+.et-tpanel-sub { color: #9dffe8; font-family: var(--font-mono); font-size: 0.75rem; }
+.et-tpanel-h { margin: 0.2rem 0 0; color: var(--color-muted); font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.et-tpanel-note { margin: 0; color: var(--color-muted); font-size: 0.75rem; line-height: 1.35; }
+.et-tpanel-list { display: grid; gap: 0.4rem; }
+.et-tstats { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
+.et-tstats div { display: grid; gap: 0.1rem; padding: 0.4rem 0.6rem; border: 1px solid #243041; border-radius: 0.6rem; }
+.et-tstats dt { color: #8ea0b5; font-size: 0.75rem; }
+.et-tstats dd { margin: 0; color: #e7eef6; font-family: var(--font-mono); font-size: 0.95rem; }
+.et-ttarget { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; }
+.et-ttarget button {
+  min-height: 2.75rem;
+  border: 1px solid #243041;
+  border-radius: 0.7rem;
+  background: transparent;
+  color: var(--color-fg);
+  font-size: 0.75rem;
+}
+.et-ttarget button.is-on { background: #3ee0a029; border-color: #3ee0a0; color: #3ee0a0; }
+@media (min-width: 960px) {
+  .et-tpanel {
+    left: auto;
+    right: calc(0.85rem + env(safe-area-inset-right));
+    top: calc(7.4rem + env(safe-area-inset-top));
+    bottom: calc(5.5rem + env(safe-area-inset-bottom));
+    width: 22rem;
+    max-height: none;
+    padding-top: 0.9rem;
+    border-bottom: 1px solid #243041;
+    border-radius: 1rem;
+  }
+  .et-tpanel .et-grip { display: none; }
+}
+
+/* Piazzamento: Conferma e Annulla ancorati alla torretta (12 px sotto, o sopra vicino al bordo basso). */
+.et-place-chip {
+  position: fixed;
+  z-index: 32;
+  width: min(17rem, calc(100vw - 1rem));
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.5rem;
+  border: 1px solid #243041;
+  border-radius: 0.8rem;
+  background: #12171ef0;
+  backdrop-filter: blur(12px);
+  transform: translate(-50%, 12px);
+  pointer-events: auto;
+}
+.et-place-chip.is-above { transform: translate(-50%, calc(-100% - 12px)); }
+.et-place-chip.is-locked { border-color: #3ee0a0; }
+.et-place-chip.is-bad { border-color: #ff8d7c; }
+.et-place-chip p { margin: 0; color: #9dffe8; font-family: var(--font-mono); font-size: 0.75rem; text-align: center; }
+.et-place-chip.is-bad p { color: #ff8d7c; }
+.et-place-chip div { display: flex; gap: 0.4rem; }
+.et-place-chip button {
+  flex: 1;
+  min-height: 2.75rem;
+  padding: 0 0.6rem;
+  border: 1px solid #243041;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.et-place-chip button.is-go { flex: 1.4; min-width: 7.5rem; background: #ffb15a2e; border-color: #ffb15a; color: #ffe0b8; }
+.et-place-bar button:disabled,
+.et-place-chip button:disabled { opacity: 1; color: #8ea0b5; border-color: #243041; background: transparent; }
+.et-place-bar.is-bad { border-color: #ff8d7c; }
+
+/* v27 · audit UI: dock e riga dati a destra/sinistra su desktop (dopo il blocco safe-area), pannello Controlli, HUD, mappa. */
+@media (min-width: 960px) {
+  .et-dock {
+    left: auto;
+    right: calc(1rem + env(safe-area-inset-right));
+    width: 34rem;
+  }
+  .et-meta {
+    left: calc(1.1rem + env(safe-area-inset-left));
+    right: auto;
+    max-width: calc(100% - 36rem);
+    bottom: 1.2rem;
+  }
+  .et-sheet {
+    top: calc(7.4rem + env(safe-area-inset-top));
+    right: calc(0.85rem + env(safe-area-inset-right));
+    width: 22.5rem;
+    max-height: calc(100dvh - 14rem);
+    z-index: 32;
+  }
+  .et-grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.5rem; }
+  .et-surface-bar { right: auto; max-width: 36rem; }
+  .et-def-hud,
+  .et-place-bar {
+    left: 50%;
+    right: auto;
+    width: min(40rem, calc(100% - 1rem));
+    transform: translateX(-50%);
+  }
+  .et-root.is-defense .et-brand p .et-status-tech,
+  .et-root.is-defense .et-clock { display: none; }
+}
+
+/* Zoom: binario da 44 px con filo da 4 px */
+.et-zoom-track { width: 2.75rem; }
+.et-zoom-track::before { width: 4px; }
+.et-zoom-track i { width: 1.5rem; height: 1.5rem; }
+
+/* Testi: mai sotto i 12 px (11 per le etichette astronomiche) */
+.et-shop-tabs button { font-size: 0.75rem; letter-spacing: 0.02em; }
+.et-buy-sec,
+.et-buy-note,
+.et-buy small,
+.et-place-bar p,
+.et-bossname,
+.et-facts,
+.et-acr-legend { font-size: 0.75rem; }
+.et-label.is-astro { font-size: 0.6875rem; color: #e7eef6; }
+
+/* Guida in orizzontale: la lista scorre con una sfumatura in fondo e la barra sottile */
+.et-guide-card .et-guide-list {
+  scrollbar-width: thin;
+  padding-bottom: 1.4rem;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.8rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.8rem), transparent);
+}
+@media (max-height: 30rem) {
+  .et-guide-card .et-guide-list { font-size: 0.85rem; }
+}

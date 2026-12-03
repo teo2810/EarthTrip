@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { BALANCE, cooldownMult, damageMult, levelCost, turretPrice, type GunId, type TurretKind, type WarheadId } from "./defense-balance";
+import { MODE_NAME, TARGET_HINT, TARGET_IDS, TARGET_NAME, canUseMode, chooseTarget, isTargetId, modePrice, modeSpec, modesFor, type ModeSpec, type TargetId, type TurretModeId } from "./turret-modes";
 
 export type DefenseHooks = {
   getEarth: () => THREE.Object3D;
@@ -63,7 +64,7 @@ type RunSave = {
   cleared: number;
   mainGun: MainGun;
   gunLevels: Record<MainGun, number>;
-  turrets: { kind: TurretKind; angle: number }[];
+  turrets: { kind: TurretKind; angle: number; mode?: TurretModeId | null; target?: TargetId }[];
   turretRate: number;
   turretCalibre: number;
   missile: MissileId;
@@ -160,6 +161,8 @@ type Shot = {
   prev: THREE.Vector3;
   /** Rimbalzato su uno scudo: vola via senza più colpire nessuno. */
   dud?: boolean;
+  /** v27: effetti della modalità della torretta che l'ha sparato. */
+  mod?: { slowFor: number; slowRadius: number; splash: number; splashFrac: number };
 };
 
 let enemySeq = 1;
@@ -182,6 +185,77 @@ type Drop = { mesh: THREE.Object3D; kind: DropKind };
 type Hostile = { mesh: THREE.Mesh; vel: THREE.Vector3; hp: number };
 
 const RIM = 1.1;
+
+/** Anello di trattini (spessore w, raggio r) per la gittata della torretta da piazzare. */
+function dashedRingGeo(r: number, w: number, dashes: number) {
+  const pos: number[] = [];
+  const step = (Math.PI * 2) / dashes;
+  const len = step * 0.55;
+  const sub = 3;
+  const quad = (a0: number, a1: number) => {
+    const ri = r - w / 2;
+    const ro = r + w / 2;
+    const p = [
+      [Math.cos(a0) * ri, Math.sin(a0) * ri],
+      [Math.cos(a0) * ro, Math.sin(a0) * ro],
+      [Math.cos(a1) * ro, Math.sin(a1) * ro],
+      [Math.cos(a1) * ri, Math.sin(a1) * ri],
+    ];
+    for (const k of [0, 1, 2, 0, 2, 3]) pos.push(p[k][0], p[k][1], 0);
+  };
+  for (let i = 0; i < dashes; i += 1) for (let k = 0; k < sub; k += 1) quad(i * step + (len * k) / sub, i * step + (len * (k + 1)) / sub);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  return g;
+}
+
+/*
+ * v27: coni e linea di mira con sfumatura fino a trasparente (aT = 0 all'inizio, 1 alla gittata reale).
+ * La geometria ha lunghezza 1 e si scala alla gittata: la sfumatura finisce sempre dove finisce l'arma.
+ */
+const FADE_VERT = `attribute float aT; varying float vT; void main() { vT = aT; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const FADE_FRAG = `\nuniform vec3 uColor; uniform float uAlpha; varying float vT; void main() { float a = uAlpha * (1.0 - clamp(vT, 0.0, 1.0)); gl_FragColor = vec4(uColor, a);\n#include <colorspace_fragment>\n}`;
+const fadeCones = new Map<number, THREE.BufferGeometry>();
+let fadeLineGeo: THREE.BufferGeometry | null = null;
+function fadeGeo(pos: number[], aT: number[], index: number[]) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("aT", new THREE.Float32BufferAttribute(aT, 1));
+  g.setIndex(index);
+  g.userData.shared = true;
+  return g;
+}
+function fadeConeGeo(half: number) {
+  let g = fadeCones.get(half);
+  if (!g) {
+    g = fadeGeo([0, 0, 0, Math.cos(half), Math.sin(half), 0, Math.cos(half), -Math.sin(half), 0], [0, 1, 1], [0, 1, 2]);
+    fadeCones.set(half, g);
+  }
+  return g;
+}
+function fadeLine() {
+  if (!fadeLineGeo) fadeLineGeo = fadeGeo([0, -0.5, 0, 1, -0.5, 0, 1, 0.5, 0, 0, 0.5, 0], [0, 1, 1, 0], [0, 1, 2, 0, 2, 3]);
+  return fadeLineGeo;
+}
+function makeFade(geo: THREE.BufferGeometry, color: number, alpha: number) {
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(color) }, uAlpha: { value: alpha } },
+      vertexShader: FADE_VERT,
+      fragmentShader: FADE_FRAG,
+      transparent: true,
+      depthTest: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  mesh.renderOrder = 4;
+  return mesh;
+}
+function setFadeColor(mesh: THREE.Mesh, color: number) {
+  (mesh.material as THREE.ShaderMaterial).uniforms.uColor.value.setHex(color);
+}
+
 const MOON_ORBIT = 2.48;
 const GUNS: MainGun[] = ["singolo", "doppio", "mitra", "rosa"];
 const MISSILES: MissileId[] = ["singolo", "rada", "grappolo", "ricerca", "termobarica"];
@@ -226,7 +300,12 @@ function migrateRun(raw: unknown): RunSave | null {
   const ms = OLD_MISSILE[String(r.missile)] ?? "singolo";
   const turrets = (Array.isArray(r.turrets) ? r.turrets : [])
     .filter((t): t is { kind: string; angle: number } => !!t && typeof t.angle === "number")
-    .map((t) => ({ kind: (t.kind === "missile" || t.kind === "mortar" ? t.kind : "cannon") as TurretKind, angle: t.angle }))
+    .map((t) => {
+      const kind = (t.kind === "missile" || t.kind === "mortar" ? t.kind : "cannon") as TurretKind;
+      const mode = (t as { mode?: unknown }).mode;
+      const target = (t as { target?: unknown }).target;
+      return { kind, angle: t.angle, mode: canUseMode(kind, mode) ? mode : null, target: isTargetId(target) ? target : ("vicino" as TargetId) };
+    })
     .slice(0, BALANCE.turrets.max);
   const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
   const hullLevel = Math.max(0, Math.min(BALANCE.life.hull.maxLevel, Math.floor(num(r.hullLevel, 0))));
@@ -337,9 +416,31 @@ export function createDefenseMode(hooks: DefenseHooks) {
   };
 
   const cannons: THREE.Group[] = [];
-  type Turret = { angle: number; kind: TurretKind; cd: number; mesh: THREE.Group };
+  type Turret = {
+    angle: number;
+    kind: TurretKind;
+    cd: number;
+    mesh: THREE.Group;
+    /** v27: modalità di fuoco propria della torretta, colpi di raffica ancora da sparare, cono e pallino della modalità. */
+    mode: TurretModeId | null;
+    /** Bersaglio scelto nel cono (Più vicino, Più forte, Primo, Ultimo, Boss). */
+    target: TargetId;
+    burstLeft: number;
+    burstT: number;
+    cone: THREE.Mesh | null;
+    mark: THREE.Mesh | null;
+  };
   const turrets: Turret[] = [];
-  let place: { kind: TurretKind; angle: number } | null = null;
+  /** locked: dopo il primo clic (o tocco) la torretta da piazzare resta ferma finché non si clicca di nuovo. */
+  let place: { kind: TurretKind; angle: number; locked: boolean } | null = null;
+  /** v27: ultimo puntatore usato per piazzare (mouse o tocco), solo per il testo di aiuto. */
+  let placeTouch = false;
+  /** Torretta aperta nel pannello delle modalità, anello di selezione, e se il pannello ha messo in pausa la partita. */
+  let selTurret: Turret | null = null;
+  let selRing: THREE.Mesh | null = null;
+  let panelPaused = false;
+  /** Altezza in pixel dello schermo di gioco all'ultimo evento, per convertire il raggio di tocco in unità di scena. */
+  let canvasH = 800;
   let ghost: THREE.Group | null = null;
   let placeMsg = "";
   /** Descrizione del cono della torretta da piazzare, resta visibile mentre la si trascina. */
@@ -575,7 +676,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       cleared: state.cleared,
       mainGun: state.mainGun,
       gunLevels: { ...state.gunLevels },
-      turrets: turrets.map((t) => ({ kind: t.kind, angle: t.angle })),
+      turrets: turrets.map((t) => ({ kind: t.kind, angle: t.angle, mode: t.mode, target: t.target })),
       turretRate: state.turretRate,
       turretCalibre: state.turretCalibre,
       missile: state.missile,
@@ -610,7 +711,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     state.missile = run.missile;
     state.missileReload = run.missileReload;
     state.missileRadius = run.missileRadius;
-    for (const t of run.turrets) addTurret(t.kind, t.angle);
+    for (const t of run.turrets) addTurret(t.kind, t.angle, t.mode ?? null, t.target ?? "vicino");
     bossSpawned = true;
     state.guide = false;
     state.shop = true;
@@ -840,6 +941,18 @@ export function createDefenseMode(hooks: DefenseHooks) {
         level: null, max: 0, selected: false, main: null, side: null,
       },
     ];
+    const mine: ShopCard[] = turrets.map((t, i) => ({
+      key: `mine-${i}`,
+      name: `${TURRET_NAME[t.kind]} ${i + 1}`,
+      icon: t.kind === "cannon" ? "arm-cannon" : t.kind === "missile" ? "arm-missile" : "arm-mortar",
+      copy: "",
+      stat: t.mode ? `Modalità ${MODE_NAME[t.mode]}` : "Nessuna modalità",
+      level: null,
+      max: 0,
+      selected: false,
+      main: { id: `tsel-${i}`, label: "Modalità", cost: null, disabled: false },
+      side: null,
+    }));
     type Group = { key: string; title: string; note: string; cards: ShopCard[] };
     const tab = (key: string, title: string, groups: Group[]) => ({
       key,
@@ -855,6 +968,12 @@ export function createDefenseMode(hooks: DefenseHooks) {
       tab("tower", "Torrette", [
         { key: "tower-place", title: `Piazza · ${turrets.length}/${BALANCE.turrets.max}`, note: `Ogni torretta in più costa il ${Math.round((BALANCE.turrets.growth - 1) * 100)}% in più.`, cards: towers.slice(0, 3) },
         { key: "tower-pow", title: "Potenziamenti per tutte", note: "", cards: towers.slice(3) },
+        {
+          key: "tower-mine",
+          title: "Le tue torrette",
+          note: turrets.length ? "Ogni torretta può avere una sua modalità di fuoco. Si apre anche toccando la torretta in partita." : "Piazza una torretta per darle una modalità di fuoco.",
+          cards: mine,
+        },
       ]),
       tab("life", "Terra", [
         { key: "life-buy", title: "Vita", note: "Cura la Terra o alza la vita massima. Più compri, più costa.", cards: life },
@@ -914,13 +1033,19 @@ export function createDefenseMode(hooks: DefenseHooks) {
       bossWeak: bossE?.bt ? (bossE.bt.exposed ? "open" : bossE.bt.warned ? "charge" : "closed") : null,
       placing: place?.kind ?? null,
       placeMsg,
-      paused,
+      paused: paused && !panelPaused,
+      turretPanel: turretPanel(),
+      placeLocked: place?.locked ?? false,
+      placeValid: place ? !tooClose(place.angle) : true,
+      placeTouch,
+      placeCost: place ? turretCost(place.kind) : 0,
+      placeAnchor: placeAnchor(),
       bossHint,
       earthMax: maxHP(),
       bossAlert: bossAlert(),
       laserFlash: laserFlashT > 0 ? Math.min(1, laserFlashT / BALANCE.boss.laser.hitFlash) : 0,
       resume: state.guide && savedRun ? { wave: savedRun.wave, exp: Math.floor(savedRun.exp) } : null,
-      turrets: turrets.map((t) => ({ kind: t.kind, angle: t.angle })),
+      turrets: turrets.map((t) => ({ kind: t.kind, angle: t.angle, mode: t.mode, target: t.target })),
       turretCount: turrets.length,
       turretMax: BALANCE.turrets.max,
       guns: ownedGuns.map((id) => ({ id: `gun-${id}`, name: GUN_NAME[id], level: state.gunLevels[id], selected: state.mainGun === id })),
@@ -954,6 +1079,12 @@ export function createDefenseMode(hooks: DefenseHooks) {
     );
     barrel.position.x = 0.22;
     g.add(base, barrel);
+    if (primary) {
+      const line = makeFade(fadeLine(), 0x7dfff0, BALANCE.aim.lineAlpha);
+      line.position.x = 0.28;
+      g.userData.line = line;
+      g.add(line);
+    }
     hooks.getScene().add(g);
     return g;
   }
@@ -1069,26 +1200,18 @@ export function createDefenseMode(hooks: DefenseHooks) {
       crackGroup = null;
     }
   }
-  function makeCone(color: number, opacity: number, half: number) {
-    const len = 3.4;
-    const shape = new THREE.Shape();
-    shape.moveTo(0.22, 0);
-    shape.lineTo(Math.cos(half) * len, Math.sin(half) * len);
-    shape.lineTo(Math.cos(-half) * len, Math.sin(-half) * len);
-    shape.closePath();
-    const mesh = new THREE.Mesh(
-      new THREE.ShapeGeometry(shape),
-      new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity,
-        depthTest: false,
-        side: THREE.DoubleSide,
-      }),
-    );
-    mesh.renderOrder = 4;
-    return mesh;
+  /** Lunghezza del cono o della linea: gittata reale dell'arma (dalle costanti di BALANCE), tagliata a BALANCE.aim.maxLen. */
+  function aimLen(range: number) {
+    return Math.min(BALANCE.aim.maxLen, range);
   }
+
+  /** Gittata reale di una torretta dal suo punto di partenza (la punta del cono parte a 0,22 dal bordo, il colpo a 0,28). */
+  function turretRange(kind: TurretKind) {
+    const c = BALANCE.turrets;
+    const r = kind === "cannon" ? c.cannon.range : kind === "mortar" ? c.mortar.reach : BALANCE.missiles[state.missile].range;
+    return r + 0.06;
+  }
+
 
   function clearGhost() {
     if (!ghost) return;
@@ -1105,27 +1228,96 @@ export function createDefenseMode(hooks: DefenseHooks) {
       clearGhost();
       ghost = makeTurretMesh(place.kind);
       ghost.userData.kind = place.kind;
-      ghost.add(makeCone(turretColor(place.kind), 0.5, turretCone(place.kind)));
+      const cone = makeFade(fadeConeGeo(turretCone(place.kind)), 0x3ee0a0, BALANCE.aim.ghostAlpha);
+      cone.position.x = 0.22;
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.2, 0.25, 32),
+        new THREE.MeshBasicMaterial({ color: 0x3ee0a0, transparent: true, opacity: 0.5, depthTest: false, side: THREE.DoubleSide }),
+      );
+      ring.renderOrder = 6;
+      ghost.userData.cone = cone;
+      ghost.userData.ring = ring;
+      ghost.add(cone, ring);
     }
+    // Feedback: verde se si può piazzare, rosso se è troppo vicina a un'altra; anello pieno quando la posizione è fissata.
+    const valid = !tooClose(place.angle);
+    const col = valid ? 0x3ee0a0 : 0xff8d7c;
+    const ringCol = valid ? 0x9dffe8 : 0xff8d7c;
+    const cone = ghost.userData.cone as THREE.Mesh;
+    const ring = ghost.userData.ring as THREE.Mesh;
+    const reach = aimLen(turretRange(place.kind));
+    setFadeColor(cone, col);
+    cone.scale.set(reach, reach, 1);
+    const rm = ring.material as THREE.MeshBasicMaterial;
+    rm.color.setHex(ringCol);
+    rm.opacity = place.locked ? 0.95 : 0.45;
+    ring.scale.setScalar(place.locked ? 1.2 : 1);
+    // Anello tratteggiato alla gittata dell'arma (si ricostruisce solo se cambia il raggio).
+    const R = BALANCE.aim.ring;
+    let rr = ghost.userData.range as THREE.Mesh | undefined;
+    if (!rr || Math.abs((ghost.userData.rangeR as number) - reach) > 1e-3) {
+      if (rr) {
+        ghost.remove(rr);
+        rr.geometry.dispose();
+        (rr.material as THREE.Material).dispose();
+      }
+      rr = new THREE.Mesh(
+        dashedRingGeo(reach, R.width, R.dashes),
+        new THREE.MeshBasicMaterial({ color: ringCol, transparent: true, opacity: R.alpha, depthTest: false, side: THREE.DoubleSide }),
+      );
+      rr.renderOrder = 5;
+      ghost.userData.range = rr;
+      ghost.userData.rangeR = reach;
+      ghost.add(rr);
+    }
+    const rrm = rr.material as THREE.MeshBasicMaterial;
+    rrm.color.setHex(ringCol);
+    rrm.opacity = place.locked ? R.alphaLocked : R.alpha;
     ghost.position.set(Math.cos(place.angle) * RIM, Math.sin(place.angle) * RIM, 0.08);
     ghost.rotation.set(0, 0, place.kind === "missile" ? missileFacing(place.angle) : place.angle);
     ghost.visible = true;
   }
 
-  function addTurret(kind: TurretKind, angle: number) {
+  function addTurret(kind: TurretKind, angle: number, mode: TurretModeId | null = null, target: TargetId = "vicino") {
     const mesh = makeTurretMesh(kind);
-    mesh.add(makeCone(turretColor(kind), kind === "mortar" ? 0.24 : 0.42, turretCone(kind)));
-    const turret = { angle, kind, cd: 0.35, mesh };
+    const cone = makeFade(fadeConeGeo(turretCone(kind)), turretColor(kind), kind === "mortar" ? BALANCE.aim.mortarAlpha : BALANCE.aim.coneAlpha);
+    cone.position.x = 0.22;
+    mesh.add(cone);
+    const turret: Turret = { angle, kind, cd: 0.35, mesh, mode: null, target, burstLeft: 0, burstT: 0, cone, mark: null };
     turrets.push(turret);
+    setTurretMode(turret, mode);
     placeTurret(turret);
+  }
+
+  /** Imposta la modalità di una torretta: cambia il colore del cono e il pallino sul corpo. */
+  function setTurretMode(t: Turret, mode: TurretModeId | null) {
+    t.mode = mode;
+    t.burstLeft = 0;
+    if (t.mark) {
+      t.mesh.remove(t.mark);
+      t.mark.geometry.dispose();
+      (t.mark.material as THREE.Material).dispose();
+      t.mark = null;
+    }
+    if (t.cone) setFadeColor(t.cone, mode ? BALANCE.turretModes[mode].color : turretColor(t.kind));
+    if (mode) {
+      t.mark = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), new THREE.MeshBasicMaterial({ color: BALANCE.turretModes[mode].color, depthTest: false }));
+      t.mark.position.set(0.02, 0, 0.09);
+      t.mark.renderOrder = 6;
+      t.mesh.add(t.mark);
+    }
   }
 
   function missileFacing(base: number) {
     return base + Math.sin(performance.now() * 0.0021) * ((BALANCE.turrets.missile.sweepDeg * Math.PI) / 180);
   }
 
-  function placeTurret(t: { angle: number; kind?: TurretKind; mesh: THREE.Group }) {
+  function placeTurret(t: { angle: number; kind?: TurretKind; mesh: THREE.Group; cone?: THREE.Mesh | null }) {
     const show = phase === "play" || phase === "enter";
+    if (t.cone && t.kind) {
+      const len = aimLen(turretRange(t.kind));
+      t.cone.scale.set(len, len, 1);
+    }
     const facing = t.kind === "missile" ? missileFacing(t.angle) : t.angle;
     t.mesh.position.set(Math.cos(t.angle) * RIM, Math.sin(t.angle) * RIM, 0.05);
     t.mesh.rotation.set(0, 0, facing);
@@ -1145,8 +1337,35 @@ export function createDefenseMode(hooks: DefenseHooks) {
     gun.position.set(Math.cos(aim) * RIM, Math.sin(aim) * RIM, 0.04);
     gun.rotation.set(0, 0, aim);
     gun.visible = show && !state.over;
+    // v27: linea di mira del cannone, sfumata fino alla gittata della modalità in uso.
+    const line = gun.userData.line as THREE.Mesh | undefined;
+    if (line) {
+      const g = BALANCE.gun[state.mainGun];
+      line.scale.set(aimLen(g.range), BALANCE.aim.lineWidth, 1);
+      setFadeColor(line, g.color);
+    }
     for (const t of turrets) placeTurret(t);
     syncGhost();
+    syncSelRing();
+  }
+
+  function syncSelRing() {
+    if (!selTurret || turrets.indexOf(selTurret) < 0 || (phase !== "play" && phase !== "enter")) {
+      if (selRing) {
+        disposeObject(selRing);
+        selRing = null;
+      }
+      return;
+    }
+    if (!selRing) {
+      selRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.21, 0.255, 40),
+        new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
+      );
+      selRing.renderOrder = 10;
+      hooks.getScene().add(selRing);
+    }
+    selRing.position.set(Math.cos(selTurret.angle) * RIM, Math.sin(selTurret.angle) * RIM, 0.1);
   }
 
   function syncShield() {
@@ -2190,7 +2409,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     hooks.getScene().add(mesh);
     const ranged = kind === "bomb" || kind === "grappolo" || kind === "termobarica";
     const reach = ranged ? Math.max(life, range / Math.max(0.3, speed) + 0.2) : Math.max(life, (visibleRadius() + 1.6) / Math.max(0.3, speed));
-    projectiles.push({
+    const shot: Shot = {
       mesh,
       vel: new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0).multiplyScalar(speed),
       life: reach,
@@ -2205,7 +2424,9 @@ export function createDefenseMode(hooks: DefenseHooks) {
       hits: new Set<number>(),
       direct: null,
       prev: mesh.position.clone(),
-    });
+    };
+    projectiles.push(shot);
+    return shot;
   }
 
   function fireMainOnce() {
@@ -2238,22 +2459,20 @@ export function createDefenseMode(hooks: DefenseHooks) {
     return t;
   }
 
-  function coneAim(facing: number, cone: number, maxDist = Infinity) {
-    let best: { angle: number; dist: number } | null = null;
-    let bestAbs = cone + 1e-6;
-    const consider = (p: THREE.Vector3) => {
+  /** Bersaglio dentro il cono secondo la modalità della torretta; angle/dist sono visti dal centro della Terra, come i colpi. */
+  function coneAim(facing: number, cone: number, maxDist: number, from: THREE.Vector3, mode: TargetId) {
+    type Cand = { angle: number; dist: number; dTurret: number; dEarth: number; hp: number; boss: boolean };
+    const cands: Cand[] = [];
+    const consider = (p: THREE.Vector3, hp: number, boss: boolean) => {
       const dist = p.length();
       if (dist > maxDist) return;
       const d = angDelta(Math.atan2(p.y, p.x), facing);
-      const ad = Math.abs(d);
-      if (ad <= cone && ad < bestAbs) {
-        bestAbs = ad;
-        best = { angle: facing + d, dist };
-      }
+      if (Math.abs(d) > cone + 1e-6) return;
+      cands.push({ angle: facing + d, dist, dTurret: Math.hypot(p.x - from.x, p.y - from.y), dEarth: dist, hp, boss });
     };
-    for (const e of enemies) if (targetable(e)) consider(e.mesh.position);
-    for (const h of hostiles) if (onScreen(h.mesh.position)) consider(h.mesh.position);
-    return best as { angle: number; dist: number } | null;
+    for (const e of enemies) if (targetable(e)) consider(e.mesh.position, e.hp, e.boss);
+    for (const h of hostiles) if (onScreen(h.mesh.position)) consider(h.mesh.position, h.hp, false);
+    return chooseTarget(cands, mode);
   }
 
   function fireWarhead(angle: number) {
@@ -2261,39 +2480,71 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const w = BALANCE.missiles[id];
     const cal = turretDamage();
     const r = warheadRadius(id);
-    if (id === "termobarica") fireBolt(angle, "termobarica", 2.7, 0, 0xff5a2a, 7.5, 3.5, 1, r, w.damage * cal);
-    else if (id === "ricerca") fireBolt(angle, "ricerca", 5.3, w.damage * cal, 0xffc14d, 22, 3.5, 1, r, w.damage * cal * 0.4);
-    else if (id === "grappolo") fireBolt(angle, "grappolo", 3.6, 0, 0xffd27a, 4.35, 2.3, 1, r, w.damage * cal);
-    else if (id === "rada") fireBolt(angle, "rada", 3.7, 0, 0xc9b6ff, 14, 2.8, 1, r, w.damage * cal);
-    else fireBolt(angle, "msingle", 5.6, w.damage * cal, 0xffd27a, 16, 2.3);
+    if (id === "termobarica") return fireBolt(angle, "termobarica", 2.7, 0, 0xff5a2a, w.range, 3.5, 1, r, w.damage * cal);
+    if (id === "ricerca") return fireBolt(angle, "ricerca", 5.3, w.damage * cal, 0xffc14d, w.range, 3.5, 1, r, w.damage * cal * 0.4);
+    if (id === "grappolo") return fireBolt(angle, "grappolo", 3.6, 0, 0xffd27a, w.range, 2.3, 1, r, w.damage * cal);
+    if (id === "rada") return fireBolt(angle, "rada", 3.7, 0, 0xc9b6ff, w.range, 2.8, 1, r, w.damage * cal);
+    return fireBolt(angle, "msingle", 5.6, w.damage * cal, 0xffd27a, w.range, 2.3);
+  }
+
+  /** Applica a un colpo appena sparato gli effetti della modalità della torretta. */
+  function applyMode(sh: Shot, ms: ModeSpec) {
+    sh.damage *= ms.damage;
+    sh.blastDmg *= ms.damage;
+    if (ms.pierce > 1 && sh.kind === "bolt") sh.pierce = ms.pierce;
+    if (ms.slowFor > 0 || ms.splash > 0) sh.mod = { slowFor: ms.slowFor, slowRadius: ms.slowRadius, splash: ms.splash, splashFrac: ms.splashFrac };
+    if (ms.blastMult !== 1 && sh.blast > 0) sh.blast *= ms.blastMult;
+  }
+
+  /** Un colpo della torretta (con la sua modalità); false se non c'è nessun bersaglio nel cono. */
+  function shootTurret(t: Turret) {
+    const facing = t.kind === "missile" ? missileFacing(t.angle) : t.angle;
+    const cfg = BALANCE.turrets;
+    const from = new THREE.Vector3(Math.cos(t.angle) * RIM, Math.sin(t.angle) * RIM, 0);
+    const aim = coneAim(facing, turretCone(t.kind), t.kind === "mortar" ? cfg.mortar.reach : Infinity, from, t.target);
+    if (aim == null) return false;
+    const cal = turretDamage();
+    const ms = modeSpec(t.mode);
+    let sh: Shot | null = null;
+    if (t.kind === "missile") {
+      sh = fireWarhead(aim.angle);
+      t.cd = warheadCooldown(state.missile);
+    } else if (t.kind === "mortar") {
+      const range = THREE.MathUtils.clamp(aim.dist - RIM - 0.28, 0.6, cfg.mortar.reach);
+      const tier = calibreTier();
+      sh = fireBolt(aim.angle, "bomb", 3.25, 0, tier.color, range, 0.5, 1, cfg.mortar.radius, cfg.mortar.damage * cal, 0, tier.size * 1.7);
+      t.cd = cfg.mortar.cooldown * turretRate();
+    } else {
+      const tier = calibreTier();
+      sh = fireBolt(aim.angle, "bolt", 5.6, cfg.cannon.damage * cal, tier.color, cfg.cannon.range, 2.2, 1, 0, 0, 0, tier.size);
+      t.cd = cfg.cannon.cooldown * turretRate();
+    }
+    if (sh && t.mode) applyMode(sh, ms);
+    return true;
   }
 
   function fireTurret(t: Turret) {
-    const facing = t.kind === "missile" ? missileFacing(t.angle) : t.angle;
-    const cfg = BALANCE.turrets;
-    const aim = coneAim(facing, turretCone(t.kind), t.kind === "mortar" ? cfg.mortar.reach : Infinity);
-    if (aim == null) return false;
-    const cal = turretDamage();
-    if (t.kind === "missile") {
-      fireWarhead(aim.angle);
-      t.cd = warheadCooldown(state.missile);
-      return true;
+    if (!shootTurret(t)) return false;
+    const ms = modeSpec(t.mode);
+    t.cd *= ms.cooldown;
+    if (ms.shots > 1) {
+      t.burstLeft = ms.shots - 1;
+      t.burstT = ms.spacing;
     }
-    if (t.kind === "mortar") {
-      const range = THREE.MathUtils.clamp(aim.dist - RIM - 0.28, 0.6, cfg.mortar.reach);
-      const tier = calibreTier();
-      fireBolt(aim.angle, "bomb", 3.25, 0, tier.color, range, 0.5, 1, cfg.mortar.radius, cfg.mortar.damage * cal, 0, tier.size * 1.7);
-      t.cd = cfg.mortar.cooldown * turretRate();
-      return true;
-    }
-    const tier = calibreTier();
-    fireBolt(t.angle, "bolt", 5.6, cfg.cannon.damage * cal, tier.color, 16, 2.2, 1, 0, 0, 0, tier.size);
-    t.cd = cfg.cannon.cooldown * turretRate();
     return true;
   }
 
   function fireAuto() {
     for (const t of turrets) {
+      // Raffica: i colpi successivi partono a intervalli brevi, senza toccare l'intervallo di ricarica.
+      if (t.burstLeft > 0 && t.burstT <= 0) {
+        const keep = t.cd;
+        if (shootTurret(t)) {
+          t.burstLeft -= 1;
+          t.burstT = modeSpec(t.mode).spacing;
+        } else t.burstLeft = 0;
+        t.cd = keep;
+      }
       if (t.cd > 0) continue;
       if (!fireTurret(t)) t.cd = 0.1;
     }
@@ -2348,6 +2599,13 @@ export function createDefenseMode(hooks: DefenseHooks) {
     }
   }
 
+  /** Rallenta (senza danno) i nemici comuni nel raggio. I boss non rallentano. */
+  function slowArea(pos: THREE.Vector3, radius: number, secs: number) {
+    for (const e of enemies) {
+      if (!e.bt && targetable(e) && e.mesh.position.distanceTo(pos) < radius + visualRadius(e)) e.slow = Math.max(e.slow, secs);
+    }
+  }
+
   function applySlow(pos: THREE.Vector3, radius: number, dmg: number) {
     const slowFor = BALANCE.missiles.rada.slowFor;
     for (const e of enemies) {
@@ -2357,6 +2615,12 @@ export function createDefenseMode(hooks: DefenseHooks) {
   }
 
   function clearActors() {
+    selTurret = null;
+    panelPaused = false;
+    if (selRing) {
+      disposeObject(selRing);
+      selRing = null;
+    }
     clearLaser();
     rainLeft = 0;
     clearFx();
@@ -2871,7 +3135,10 @@ export function createDefenseMode(hooks: DefenseHooks) {
 
     if (!frozen && !state.shop) tickCoins(dt);
     fireCooldown -= dt;
-    for (const t of turrets) t.cd = Math.max(0, t.cd - dt);
+    for (const t of turrets) {
+      t.cd = Math.max(0, t.cd - dt);
+      t.burstT = Math.max(0, t.burstT - dt);
+    }
     const threats = enemies.length > 0 || hostiles.length > 0;
     if (!state.shop && threats) {
       // Il ritardo si somma invece di essere riassegnato: a 60 fps il Mitra non perde più colpi.
@@ -2983,6 +3250,11 @@ export function createDefenseMode(hooks: DefenseHooks) {
           p.hits.add(e.id);
           p.direct = p.damage > 0 ? e : null;
           burst(at, p.color, Math.min(14, 3 + Math.round(p.damage * 3)));
+          if (p.mod) {
+            // Modalità della torretta: rallenta il nemico colpito, scheggia ad area sui colpi senza esplosione propria.
+            if (p.mod.slowFor > 0 && !e.bt) e.slow = Math.max(e.slow, p.mod.slowFor);
+            if (p.mod.splash > 0 && p.blast <= 0) areaBlast(at.clone(), p.mod.splash, p.damage * p.mod.splashFrac, p.color, e);
+          }
           const ji = enemies.indexOf(e);
           if (ji >= 0 && isDead(e)) killEnemy(ji);
           if (p.pierce > 1) p.pierce -= 1;
@@ -3008,6 +3280,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
         areaBlast(pos, p.blast, p.blastDmg, 0xff5a2a);
         hitShake = Math.min(0.6, hitShake + 0.35);
       } else if (p.kind === "rada") applySlow(pos, p.blast, p.blastDmg);
+      if (p.mod && p.mod.slowFor > 0 && p.blast > 0 && p.kind !== "rada") slowArea(pos, Math.max(p.blast, p.mod.slowRadius), p.mod.slowFor);
       else if (p.kind === "msingle") burst(pos, 0xffd27a, 4);
       disposeObject(p.mesh);
       projectiles.splice(i, 1);
@@ -3021,6 +3294,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const canvas = (e.target as HTMLElement | null)?.closest?.("canvas") || document.querySelector("canvas");
     if (!canvas) return false;
     const rect = canvas.getBoundingClientRect();
+    canvasH = rect.height || canvasH;
     const clientX = "touches" in e ? e.touches[0]?.clientX : e.clientX;
     const clientY = "touches" in e ? e.touches[0]?.clientY : e.clientY;
     if (clientX == null || clientY == null) return false;
@@ -3030,19 +3304,136 @@ export function createDefenseMode(hooks: DefenseHooks) {
     return true;
   }
 
+  /** Torretta sotto il punto toccato (raggio in pixel di BALANCE.turretModes.pickPx, convertito in unità di scena). */
+  function pickTurret(at: THREE.Vector3) {
+    if (phase !== "play" || state.guide || state.over || !turrets.length) return false;
+    const pxPerUnit = canvasH / (2 * viewHalf().h);
+    const reach = BALANCE.turretModes.pickPx / Math.max(1, pxPerUnit);
+    let best: Turret | null = null;
+    let bestD = reach;
+    for (const t of turrets) {
+      const d = Math.hypot(Math.cos(t.angle) * RIM - at.x, Math.sin(t.angle) * RIM - at.y);
+      if (d < bestD) {
+        bestD = d;
+        best = t;
+      }
+    }
+    if (!best) return false;
+    openPanel(best);
+    return true;
+  }
+
+  function openPanel(t: Turret) {
+    selTurret = t;
+    // In partita il pannello ferma il gioco; nello shop il gioco è già fermo.
+    if (phase === "play" && !state.shop && !state.guide && !paused) {
+      paused = true;
+      panelPaused = true;
+    }
+    syncSelRing();
+  }
+
+  function closePanel() {
+    selTurret = null;
+    if (panelPaused) {
+      paused = false;
+      panelPaused = false;
+    }
+    syncSelRing();
+  }
+
+  /** Pannello della torretta scelta: una card per modalità, con prezzo, effetto e stato. */
+  function turretPanel() {
+    const t = selTurret;
+    if (!t || turrets.indexOf(t) < 0) return null;
+    const M = BALANCE.turretModes;
+    const pct = (n: number) => `${Math.round(n * 100)}%`;
+    const info: Record<TurretModeId, { copy: string; stat: string }> = {
+      raffica: { copy: `Spara ${M.raffica.shots} colpi di fila, ciascuno al ${pct(M.raffica.damage)} del danno, poi ricarica il doppio.`, stat: `Intervallo ×${fmt(M.raffica.cooldown)}` },
+      perforante: { copy: `Il colpo attraversa fino a ${M.perforante.pierce} nemici in fila, al ${pct(M.perforante.damage)} del danno.`, stat: "Solo cannone" },
+      rallentante: { copy: `I nemici colpiti vanno a passo ridotto per ${fmt(M.rallentante.slowFor)} s; danno al ${pct(M.rallentante.damage)}.`, stat: "I boss non rallentano" },
+      esplosiva: { copy: `Il colpo scoppia: ${pct(M.esplosiva.splashFrac)} del danno ai nemici vicini (raggio ${fmt(M.esplosiva.splash)}); le esplosioni già ad area crescono del ${Math.round((M.esplosiva.blastMult - 1) * 100)}%.`, stat: `Danno colpo ${pct(M.esplosiva.damage)}` },
+    };
+    const cards: ShopCard[] = modesFor(t.kind).map((id) => {
+      const price = modePrice(id, t.mode);
+      const inUse = t.mode === id;
+      return {
+        key: `mode-${id}`,
+        name: MODE_NAME[id],
+        icon: `mode-${id}`,
+        copy: info[id].copy,
+        stat: info[id].stat,
+        level: null,
+        max: 0,
+        selected: inUse,
+        main: inUse
+          ? { id: `tmode-${id}`, label: "In uso", cost: null, disabled: true }
+          : { id: `tmode-${id}`, label: t.mode ? "Cambia" : "Compra", cost: price, disabled: price == null || state.exp < price },
+        side: null,
+      };
+    });
+    // Dati della torretta (con la modalità di fuoco in uso), dai valori di BALANCE.
+    const cal = turretDamage();
+    const ms = modeSpec(t.mode);
+    const cfgT = BALANCE.turrets;
+    const baseDmg = t.kind === "cannon" ? cfgT.cannon.damage : t.kind === "mortar" ? cfgT.mortar.damage : BALANCE.missiles[state.missile].damage;
+    const baseCd = t.kind === "cannon" ? cfgT.cannon.cooldown * turretRate() : t.kind === "mortar" ? cfgT.mortar.cooldown * turretRate() : warheadCooldown(state.missile);
+    const stats = [
+      { k: "Danno", v: fmt(baseDmg * cal * ms.damage) },
+      { k: "Cadenza", v: `${fmt(ms.shots / (baseCd * ms.cooldown))}/s` },
+      { k: "Gittata", v: fmt(turretRange(t.kind)) },
+      { k: "Cono", v: `±${Math.round((turretCone(t.kind) * 180) / Math.PI)}°` },
+    ];
+    const targets = TARGET_IDS.map((id) => ({ id, name: TARGET_NAME[id], hint: TARGET_HINT[id], selected: t.target === id }));
+    return {
+      index: turrets.indexOf(t),
+      total: turrets.length,
+      stats,
+      targets,
+      target: t.target,
+      kind: t.kind,
+      name: TURRET_NAME[t.kind],
+      mode: t.mode,
+      modeName: t.mode ? MODE_NAME[t.mode] : null,
+      note: t.mode ? `Una sola modalità per torretta: cambiarla costa il ${pct(M.swapFactor)} del prezzo.` : "Una sola modalità per torretta. Vale solo per questa torretta.",
+      cards,
+    };
+  }
+
+  /** Dove sta sullo schermo (px, finestra) la torretta da piazzare: serve a ancorarle accanto Conferma e Annulla. */
+  function placeAnchor() {
+    if (!place || phase !== "play" || typeof document === "undefined") return null;
+    const canvas = document.querySelector("canvas");
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const v = new THREE.Vector3(Math.cos(place.angle) * RIM, Math.sin(place.angle) * RIM, 0.08).project(hooks.getCamera());
+    return { x: rect.left + (v.x * 0.5 + 0.5) * rect.width, y: rect.top + (-v.y * 0.5 + 0.5) * rect.height };
+  }
+
   function onPointer(e: PointerEvent | TouchEvent) {
     if (phase !== "play" || state.over || paused) return;
     if (!readPointer(e)) return;
     if (!raycaster.ray.intersectPlane(plane, hit)) return;
     const down = e.type === "pointerdown" || e.type === "touchstart";
     if (down) audio();
+    // v27: un tocco o un clic su una torretta già piazzata apre il suo pannello delle modalità.
+    if (down && !place && pickTurret(hit)) return;
     if (down && !state.shop && !place && collectAt(hit)) return;
     if (hit.length() < 0.45) return;
     const a = Math.atan2(hit.y, hit.x);
     if (place) {
-      place.angle = a;
-      placeMsg = tooClose(a) ? "Troppo vicina" : placeCone;
-      syncGhost();
+      const ptype = "pointerType" in e ? (e as PointerEvent).pointerType : "touch";
+      const touch = ptype !== "mouse";
+      placeTouch = touch;
+      const dragging = "buttons" in e && ((e as PointerEvent).buttons & 1) === 1;
+      // Mouse: il fantasma segue il cursore solo finché non si clicca; dopo il clic resta fermo e un nuovo clic lo sposta.
+      // Tocco: segue il dito mentre lo si trascina e resta dove lo si lascia.
+      if (down || touch || dragging || !place.locked) {
+        place.angle = a;
+        placeMsg = tooClose(a) ? "Troppo vicina" : placeCone;
+        if (down || touch) place.locked = true;
+        syncGhost();
+      }
       return;
     }
     if (state.shop) return;
@@ -3166,6 +3557,36 @@ export function createDefenseMode(hooks: DefenseHooks) {
       paused = false;
       return true;
     }
+    // v27: pannello delle modalità della torretta (funziona anche con il gioco fermo dal pannello stesso).
+    if (type === "tpanel-close") {
+      if (!selTurret) return false;
+      closePanel();
+      return true;
+    }
+    if (type.startsWith("tsel-")) {
+      const t = turrets[Number(type.slice(5))];
+      if (!t || place || paused) return false;
+      openPanel(t);
+      return true;
+    }
+    if (type.startsWith("ttarget-")) {
+      const id = type.slice(8);
+      const t = selTurret;
+      if (!t || turrets.indexOf(t) < 0 || !isTargetId(id)) return false;
+      t.target = id;
+      return true;
+    }
+    if (type.startsWith("tmode-")) {
+      const id = type.slice(6);
+      const t = selTurret;
+      if (!t || turrets.indexOf(t) < 0 || !canUseMode(t.kind, id)) return false;
+      const price = modePrice(id, t.mode);
+      if (price == null || state.exp < price) return false;
+      state.exp -= price;
+      setTurretMode(t, id);
+      burst(new THREE.Vector3(Math.cos(t.angle) * (RIM + 0.15), Math.sin(t.angle) * (RIM + 0.15), 0.1), BALANCE.turretModes[id].color, 10);
+      return true;
+    }
     if (paused) return false;
     if (state.shop && state.shopKind === "wave" && type === "life-heal") {
       const price = healPrice();
@@ -3217,7 +3638,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       return true;
     }
     if (type === "place-ok") {
-      if (!place || !state.shop) return false;
+      if (!place || !state.shop || !place.locked) return false;
       if (turrets.length >= BALANCE.turrets.max) {
         placeMsg = "Massimo raggiunto";
         return false;
@@ -3281,7 +3702,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       const kind = type.slice(4) as TurretKind;
       if (turrets.length >= BALANCE.turrets.max) return false;
       if (state.exp < turretCost(kind)) return false;
-      place = { kind, angle: aimAngle };
+      place = { kind, angle: aimAngle, locked: false };
       const cone = kind === "cannon" ? `Cono ±${BALANCE.turrets.cannon.coneDeg}°, non ruota` : kind === "missile" ? `±${BALANCE.turrets.missile.coneDeg}° che oscilla su ±${BALANCE.turrets.missile.sweepDeg}°` : `Cono ±${BALANCE.turrets.mortar.coneDeg}°, gittata corta`;
       placeCone = cone;
       placeMsg = tooClose(aimAngle) ? "Troppo vicina" : cone;
@@ -3492,6 +3913,41 @@ export function createDefenseMode(hooks: DefenseHooks) {
       if (!e?.bt) return null;
       for (let i = 0; i < n; i += 1) moveBoss(e, dt);
       return { r: e.mesh.position.length(), goalR: e.bt.goalR };
+    },
+    /** v27: torrette con modalità, pannello, linea di mira. */
+    addTurret: (kind: TurretKind, angle: number, mode: TurretModeId | null = null, target: TargetId = "vicino") => {
+      addTurret(kind, angle, mode, target);
+      return turrets.length - 1;
+    },
+    turretInfo: () => turrets.map((t, i) => ({ i, kind: t.kind, angle: t.angle, mode: t.mode, target: t.target, cd: t.cd, burstLeft: t.burstLeft })),
+    fireTurretNow: (i: number) => {
+      const t = turrets[i];
+      if (!t) return false;
+      t.cd = 0;
+      return fireTurret(t);
+    },
+    stepTurrets: (dt: number, n = 1) => {
+      for (let k = 0; k < n; k += 1) {
+        for (const t of turrets) {
+          t.cd = Math.max(0, t.cd - dt);
+          t.burstT = Math.max(0, t.burstT - dt);
+        }
+        fireAuto();
+      }
+    },
+    shots: () => projectiles.map((p) => ({ ang: Math.atan2(p.vel.y, p.vel.x), kind: p.kind, damage: p.damage, blastDmg: p.blast ? p.blastDmg : 0, blast: p.blast, pierce: p.pierce, mod: p.mod ? { ...p.mod } : null })),
+    enemyInfo: () => enemies.map((e) => ({ id: e.id, hp: e.hp, slow: e.slow, x: e.mesh.position.x, y: e.mesh.position.y })),
+    aimInfo: () => {
+      const g = cannons[0];
+      const line = g?.userData.line as THREE.Mesh | undefined;
+      const last = (m: THREE.Mesh | null | undefined) => (m ? { len: m.scale.x, alpha: (m.material as THREE.ShaderMaterial).uniforms.uAlpha.value as number } : null);
+      return {
+        maxLen: BALANCE.aim.maxLen,
+        gunRange: BALANCE.gun[state.mainGun].range,
+        line: last(line),
+        turrets: turrets.map((t) => ({ kind: t.kind, ...last(t.cone), range: turretRange(t.kind) })),
+        ghost: ghost ? { ...last(ghost.userData.cone as THREE.Mesh), valid: place ? !tooClose(place.angle) : null, locked: place?.locked ?? null, angle: place?.angle ?? null } : null,
+      };
     },
     fireTest: (opts: { x: number; y: number; vx: number; vy: number; damage?: number; pierce?: number; range?: number }) => {
       const mesh = new THREE.Mesh(GEO.ball, basicMat(0x7dfff0));
