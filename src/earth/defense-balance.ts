@@ -37,8 +37,8 @@ export const BALANCE = {
   },
 
   /**
-   * Linea di mira e coni (v27): sfumano fino a trasparente alla gittata reale dell'arma (cannone, torretta o testata),
-   * tagliata a maxLen per non uscire dallo schermo. Per tornare alla lunghezza di prima (3,4) basta maxLen: 3.4.
+   * Linea di mira e coni (v27): sfumano fino a trasparente alla gittata reale dell'arma (cannone, torretta o testata).
+   * maxLen è solo un riferimento storico (la lunghezza non viene più tagliata: la sfumatura deve arrivare a 0 in fondo alla gittata).
    */
   aim: {
     maxLen: 12,
