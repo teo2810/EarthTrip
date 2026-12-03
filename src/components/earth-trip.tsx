@@ -227,6 +227,12 @@ export function EarthTrip() {
       ) : null}
       {defenseActive && (defenseState.freezeLeft ?? 0) > 0 ? <div className="et-def-freeze" /> : null}
       {defenseActive && defenseState.flash > 0.02 ? <div className="et-def-flash" style={{ opacity: defenseState.flash }} /> : null}
+      {defenseActive && (defenseState.laserFlash ?? 0) > 0.02 ? <div className="et-def-flash is-laser" style={{ opacity: (defenseState.laserFlash ?? 0) * 0.55 }} /> : null}
+      {defenseActive && defenseState.bossAlert && !defenseState.shop && !defenseState.guide ? (
+        <div className={`et-bossalert is-${defenseState.bossAlert.kind}${defenseState.bossAlert.hot ? " is-hot" : ""}`} role="status" aria-live="assertive">
+          {defenseState.bossAlert.text}
+        </div>
+      ) : null}
       {defenseActive && defenseState.veil > 0.02 ? <div className="et-def-veil" style={{ opacity: defenseState.veil }} /> : null}
       {gameOver ? (
         <div className="et-over" role="dialog" aria-modal="true" aria-label="Game over">
@@ -812,7 +818,46 @@ function IconPause() {
   );
 }
 
+function IconHeart() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 19.5s-6.8-4.3-6.8-9.2A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 6.8 2.3c0 4.9-6.8 9.2-6.8 9.2Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M12 11v4M10 13h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+function IconHull() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+function IconLaser() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M4 5l5.6 5.2M4 19l5.6-5.2M15 12h5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+function IconRain() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="7" cy="9" r="2" fill="currentColor" />
+      <circle cx="15" cy="6.5" r="1.5" fill="currentColor" />
+      <circle cx="17" cy="15" r="2.2" fill="currentColor" />
+      <circle cx="9" cy="17" r="1.4" fill="currentColor" />
+    </svg>
+  );
+}
+
 const OFFER_ICON: Record<string, () => ReactNode> = {
+  "life-heal": IconHeart,
+  "up-hull": IconHull,
+  "info-laser": IconLaser,
+  "info-rain": IconRain,
   "gun-singolo": IconSingle,
   "gun-doppio": IconBurst,
   "gun-mitra": IconMitra,
@@ -886,6 +931,10 @@ type HudState = {
   bossName?: string | null;
   bossPhase?: number;
   bossWeak?: "open" | "charge" | "closed" | null;
+  /** v26: vita massima, avvisi del boss (laser, scatto) e lampo rosso del laser. */
+  earthMax?: number;
+  bossAlert?: { kind: "laser" | "dash"; text: string; hot: boolean } | null;
+  laserFlash?: number;
   shop?: boolean;
   shopKind?: "wave" | "freeze" | null;
   guide?: boolean;
@@ -1052,8 +1101,8 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
             </button>
           ) : null}
           <span className="et-def-w" aria-label={state.boss ? `Boss, ondata ${state.wave}` : shop ? `Fine ondata ${state.wave}` : `Ondata ${state.wave}`}>{waveLabel}</span>
-          <span className="et-def-hp" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, state.earthHP))}%` }} /></span>
-          <span aria-label={`Integrità Terra ${Math.round(state.earthHP)} su 100`}>{Math.round(state.earthHP)} HP</span>
+          <span className="et-def-hp" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, (state.earthHP / (state.earthMax ?? 100)) * 100))}%` }} /></span>
+          <span aria-label={`Integrità Terra ${Math.round(state.earthHP)} su ${state.earthMax ?? 100}`}>{Math.round(state.earthHP)} HP</span>
           <span className="et-def-pt" aria-label={`${exp} punti`}>{exp} pt</span>
           {state.shield ? (
             <span className="is-shield" aria-label={`Scudo, ${state.shield} colpi`}>
@@ -1175,7 +1224,7 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
             <header>
               <h2 id="et-pause-title">Pausa</h2>
             </header>
-            <p className="et-buy-note">Ondata {state.wave} · {exp} punti · Terra {Math.round(state.earthHP)} HP</p>
+            <p className="et-buy-note">Ondata {state.wave} · {exp} punti · Terra {Math.round(state.earthHP)}/{state.earthMax ?? 100} HP</p>
             <button type="button" className="et-modal-go" data-autofocus onClick={() => buy("unpause")}>
               Riprendi
             </button>
