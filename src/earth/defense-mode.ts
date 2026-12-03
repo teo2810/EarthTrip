@@ -1200,9 +1200,9 @@ export function createDefenseMode(hooks: DefenseHooks) {
       crackGroup = null;
     }
   }
-  /** Lunghezza del cono o della linea: gittata reale dell'arma (dalle costanti di BALANCE), tagliata a BALANCE.aim.maxLen. */
+  /** Lunghezza del cono o della linea: gittata reale dell'arma, senza tetto. La sfumatura arriva a 0 proprio in fondo. */
   function aimLen(range: number) {
-    return Math.min(BALANCE.aim.maxLen, range);
+    return range;
   }
 
   /** Gittata reale di una torretta dal suo punto di partenza (la punta del cono parte a 0,22 dal bordo, il colpo a 0,28). */
@@ -3348,10 +3348,16 @@ export function createDefenseMode(hooks: DefenseHooks) {
     if (!t || turrets.indexOf(t) < 0) return null;
     const M = BALANCE.turretModes;
     const pct = (n: number) => `${Math.round(n * 100)}%`;
+    /** «al 75%», «all'80%»: elisione davanti a 8 (otto), 11 (undici) e 1 (uno). */
+    const alPct = (n: number) => {
+      const m = Math.round(n * 100);
+      const elide = m === 1 || m === 8 || m === 11 || (m >= 80 && m <= 89);
+      return `${elide ? "all'" : "al "}${pct(n)}`;
+    };
     const info: Record<TurretModeId, { copy: string; stat: string }> = {
-      raffica: { copy: `Spara ${M.raffica.shots} colpi di fila, ciascuno al ${pct(M.raffica.damage)} del danno, poi ricarica il doppio.`, stat: `Intervallo ×${fmt(M.raffica.cooldown)}` },
-      perforante: { copy: `Il colpo attraversa fino a ${M.perforante.pierce} nemici in fila, al ${pct(M.perforante.damage)} del danno.`, stat: "Solo cannone" },
-      rallentante: { copy: `I nemici colpiti vanno a passo ridotto per ${fmt(M.rallentante.slowFor)} s; danno al ${pct(M.rallentante.damage)}.`, stat: "I boss non rallentano" },
+      raffica: { copy: `Spara ${M.raffica.shots} colpi di fila, ciascuno ${alPct(M.raffica.damage)} del danno, poi ricarica il doppio.`, stat: `Intervallo ×${fmt(M.raffica.cooldown)}` },
+      perforante: { copy: `Il colpo attraversa fino a ${M.perforante.pierce} nemici in fila, ${alPct(M.perforante.damage)} del danno.`, stat: "Solo cannone" },
+      rallentante: { copy: `I nemici colpiti vanno a passo ridotto per ${fmt(M.rallentante.slowFor)} s; danno ${alPct(M.rallentante.damage)}.`, stat: "I boss non rallentano" },
       esplosiva: { copy: `Il colpo scoppia: ${pct(M.esplosiva.splashFrac)} del danno ai nemici vicini (raggio ${fmt(M.esplosiva.splash)}); le esplosioni già ad area crescono del ${Math.round((M.esplosiva.blastMult - 1) * 100)}%.`, stat: `Danno colpo ${pct(M.esplosiva.damage)}` },
     };
     const cards: ShopCard[] = modesFor(t.kind).map((id) => {

@@ -90,10 +90,9 @@ describe("modalità delle torrette: bilanciamento", () => {
     assert.ok(r.spacing * (r.shots - 1) < BALANCE.turrets.cannon.cooldown * r.cooldown);
   });
 
-  it("la linea di mira ha opacità valide e un tetto di lunghezza sensato", () => {
+  it("la linea di mira ha opacità valide e una larghezza sensata", () => {
     const a = BALANCE.aim;
     for (const v of [a.coneAlpha, a.ghostAlpha, a.mortarAlpha, a.lineAlpha]) assert.ok(v > 0 && v <= 1);
-    assert.ok(a.maxLen >= 3.4);
     assert.ok(a.lineWidth > 0 && a.lineWidth < 0.2);
   });
 

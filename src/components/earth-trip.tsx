@@ -72,6 +72,46 @@ export function EarthTrip() {
 
   useEffect(() => {
     if (!defenseActive) return;
+    const stage = stageRef.current;
+    // Porta il focus sulla scena, così Invio non attiva più Esci. Non togliere il focus
+    // dalla guida, dallo shop, dalla pausa, dal pannello o dal chip di piazzamento.
+    const steal = () => {
+      if (!stage) return;
+      const ae = document.activeElement as HTMLElement | null;
+      if (ae?.closest(".et-modal, .et-tpanel, .et-place-chip, .et-place-bar, .et-over, .et-shop")) return;
+      if (ae === stage) return;
+      stage.focus({ preventScroll: true });
+    };
+    steal();
+    const idFocus = requestAnimationFrame(steal);
+    return () => cancelAnimationFrame(idFocus);
+  }, [defenseActive, defenseState.guide, defenseState.shop, defenseState.paused, defenseState.turretPanel]);
+
+  // Invio conferma solo una posizione già fissata e valida; non deve mai attivare Esci.
+  useEffect(() => {
+    if (!defenseActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter") return;
+      const st = apiRef.current?.getDefenseState?.();
+      const onToggle = (e.target as HTMLElement | null)?.closest?.(".et-def-toggle");
+      const lockedOk = Boolean(st?.placing && st.placeLocked && st.placeValid !== false && !st.guide);
+      if (lockedOk) {
+        e.preventDefault();
+        e.stopPropagation();
+        apiRef.current?.buyDefenseUpgrade("place-ok");
+        return;
+      }
+      if (onToggle) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [defenseActive]);
+
+  useEffect(() => {
+    if (!defenseActive) return;
     const id = setInterval(() => {
       const s = apiRef.current?.getDefenseState?.();
       if (!s) return;
@@ -168,8 +208,8 @@ export function EarthTrip() {
   const sel = tel.selection;
 
   return (
-    <main className={["et-root", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : "", placeBad ? "is-place-bad" : ""].filter(Boolean).join(" ")}>
-      <div ref={stageRef} className="et-stage" />
+    <main className={["et-root", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : "", placeBad ? "is-place-bad" : "", defenseActive && defenseState.turretPanel ? "is-tpanel" : ""].filter(Boolean).join(" ")}>
+      <div ref={stageRef} className="et-stage" tabIndex={-1} />
       {!ready && !error ? <div className="et-boot">Sincronizzazione effemeridi</div> : null}
       {error ? (
         <p className="et-error" role="alert">
@@ -203,6 +243,9 @@ export function EarthTrip() {
         type="button"
         className={defenseActive ? "et-def-toggle is-on" : "et-def-toggle"}
         aria-label={defenseActive ? "Esci da Difendi la Terra" : "Difendi la Terra"}
+        onKeyDown={(e) => {
+          if (defenseActive && e.key === "Enter") e.preventDefault();
+        }}
         onClick={() => {
           if (defenseActive) {
             apiRef.current?.exitDefense();
@@ -212,6 +255,7 @@ export function EarthTrip() {
             setGameOver(null);
             apiRef.current?.enterDefense();
             setDefenseActive(true);
+            stageRef.current?.focus({ preventScroll: true });
           }
         }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" strokeWidth="1.6"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>
@@ -263,6 +307,7 @@ export function EarthTrip() {
                   setGameOver(null);
                   apiRef.current?.enterDefense();
                   setDefenseActive(true);
+                  stageRef.current?.focus({ preventScroll: true });
                 }}
               >
                 Riprova
@@ -1154,8 +1199,9 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
       if (e.key === "Escape" && !chip) {
         e.preventDefault();
         buy("place-no");
-      } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
-        if (state.placeLocked && placeValid) {
+      } else if (e.key === "Enter") {
+        const onField = e.target instanceof HTMLButtonElement && (e.target as HTMLElement).closest(".et-place-chip, .et-place-bar, .et-tpanel, .et-modal");
+        if (!onField && state.placeLocked && placeValid) {
           e.preventDefault();
           buy("place-ok");
         }
@@ -1282,7 +1328,10 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
           const vh = typeof window === "undefined" ? 800 : window.innerHeight;
           const w = Math.min(272, vw - 16);
           const x = Math.min(Math.max(state.placeAnchor.x, 8 + w / 2), vw - 8 - w / 2);
-          const above = state.placeAnchor.y > vh - 120;
+          // Capovolgi prima che il chip (12 px sotto, ~96 px di altezza) finisca sulla HUD in basso.
+          const hud = typeof document === "undefined" ? null : document.querySelector(".et-def-hud");
+          const limit = hud ? hud.getBoundingClientRect().top : vh;
+          const above = state.placeAnchor.y + 12 + 96 > limit;
           return (
             <div
               ref={chipRef}

@@ -348,6 +348,9 @@
   bottom: calc(6.3rem + env(safe-area-inset-bottom));
   z-index: 6;
   max-width: 26rem;
+  max-height: calc(100dvh - 6.8rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 0.85rem 0.9rem 0.75rem;
   border: 1px solid var(--color-line);
   border-radius: var(--radius);
@@ -876,6 +879,7 @@
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  min-height: 5.75rem;
   padding: 0.4rem;
   border: 1px solid var(--color-line);
   border-radius: 0.8rem;
@@ -907,6 +911,8 @@
   border-color: #ffb15a;
   color: #ffe0b8;
 }
+.et-place-bar button.is-go { min-width: 8rem; flex: none; }
+.et-place-bar button:last-child { min-width: 5.2rem; flex: none; }
 
 .et-place-bar button:disabled { opacity: 0.4; }
 
@@ -1464,6 +1470,12 @@
   outline-offset: 2px;
 }
 
+/* La scena è focusabile in difesa (tabindex -1) ma non deve mostrare un riquadro a tutto schermo. */
+.et-root .et-stage:focus,
+.et-root .et-stage:focus-visible {
+  outline: none;
+}
+
 /* Safe area anche a sinistra e a destra (notch in orizzontale) */
 .et-top {
   padding-left: calc(0.85rem + env(safe-area-inset-left));
@@ -1849,7 +1861,7 @@
 /* Piazzamento: Conferma e Annulla ancorati alla torretta (12 px sotto, o sopra vicino al bordo basso). */
 .et-place-chip {
   position: fixed;
-  z-index: 32;
+  z-index: 36;
   width: min(17rem, calc(100vw - 1rem));
   display: grid;
   gap: 0.35rem;
@@ -1941,4 +1953,41 @@
 }
 @media (max-height: 30rem) {
   .et-guide-card .et-guide-list { font-size: 0.85rem; }
+}
+
+/* v27 QA: lo zoom non deve finire sotto il pannello torretta; mentre il pannello è aperto lo si nasconde. */
+.et-root.is-tpanel .et-zoom { display: none; }
+
+/* v27 QA: in orizzontale la scheda ISS resta dentro lo schermo (titolo e X visibili) e scorre dentro. */
+@media (max-height: 30rem) {
+  .et-card {
+    top: calc(0.45rem + env(safe-area-inset-top));
+    bottom: calc(6.3rem + env(safe-area-inset-bottom));
+    max-height: none;
+    overflow: auto;
+  }
+}
+
+/* v27 QA: in orizzontale il pannello torretta sta di lato (non copre la Terra) e mostra Bersaglio. */
+@media (max-height: 30rem) {
+  .et-tpanel {
+    left: auto;
+    right: 0;
+    top: calc(0.35rem + env(safe-area-inset-top));
+    bottom: calc(0.35rem + env(safe-area-inset-bottom));
+    width: min(22rem, 48vw);
+    max-height: none;
+    border-radius: 1rem 0 0 1rem;
+    padding-bottom: calc(0.7rem + env(safe-area-inset-bottom));
+  }
+  .et-tpanel .et-grip { display: none; }
+}
+
+/* v27 QA: a 390 i pulsanti Luci/Visione non stanno incollati a «Offset temporale». */
+.et-grid2 { row-gap: 0.45rem; padding-bottom: 0.85rem; }
+.et-slider { margin-top: 0.65rem; padding-top: 0.55rem; }
+.et-slider p { margin: 0 0 0.4rem; }
+@media (max-width: 30rem) {
+  .et-grid2 { padding-bottom: 1rem; }
+  .et-slider { margin-top: 0.75rem; padding-top: 0.65rem; }
 }
