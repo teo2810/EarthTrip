@@ -136,17 +136,35 @@ export const BALANCE = {
       /** Fase 1: colpi che servono a frantumare la corazza (un critico ne vale critMult). */
       armorHitsBase: 18,
       armorHitsPerWave: 1,
-      /** Fase 2: vita del nucleo rispetto a hpBase + hpPerWave × ondata, e raggio rispetto al meteorite. */
-      coreHpFrac: 0.7,
-      coreScale: 0.55,
-      /** Quote del nucleo: appena fuori dall'orbita lunare (+coreNear) fino a coreFar; cambia quota ogni coreHopEvery s. */
+      /** Fase 2 (v26, più leggera): vita del nucleo rispetto a hpBase + hpPerWave × ondata, e raggio rispetto al meteorite. */
+      coreHpFrac: 0.42,
+      coreScale: 0.7,
+      /** Danno fuori dal punto debole nella fase 2 (nella fase 1 vale boss.offMult). */
+      coreOffMult: 0.75,
+      /** Quote del nucleo: appena fuori dall'orbita lunare (+coreNear) fino a coreFar; ogni scatto cambia quota. */
       coreNear: 0.45,
-      coreFar: 6.0,
-      coreHopEvery: 4.0,
-      /** Velocità angolare (rad/s) e molla del rimbalzo radiale (rigidità, smorzamento). */
-      coreSpin: 0.55,
-      coreStiff: 9,
+      coreFar: 5.4,
+      /**
+       * Ciclo del nucleo (v26): fase LENTA lunga in cui si può colpire, avviso (telegrafo) fermo e luminoso, poi scatto breve.
+       * Durata fase lenta (era coreHopEvery 4.0), avviso, scatto, in secondi.
+       */
+      coreSlowTime: 4.0,
+      coreTeleTime: 0.7,
+      coreDashTime: 0.55,
+      /** Velocità angolare (rad/s): lenta, e nello scatto. Prima era sempre 0,55. */
+      coreSlowSpin: 0.2,
+      coreDashSpin: 1.5,
+      /** Molla radiale (rigidità, smorzamento): morbida nella fase lenta, forte nello scatto. */
+      coreSlowStiff: 2.2,
+      coreStiff: 12,
       coreDamp: 2.2,
+      /** Il punto debole si apre dopo coreWeakDelay s dall'inizio della fase lenta (suono di carica prima) e resta aperto fino all'avviso. */
+      coreWeakDelay: 0.8,
+      /** Nella fase 2 gli attacchi comuni (laser, pioggia) sono più rari: attackEvery × coreAttackMult. */
+      coreAttackMult: 1.6,
+      /** Freccia dello scatto mostrata durante l'avviso: lunghezza (unità di scena) e spessore. */
+      dashArrowLen: 1.7,
+      dashArrowWidth: 0.09,
     },
     laser: {
       /** Preavviso (raggio sottile), arco spazzato, velocità, mezza larghezza utile sul cannone. */
@@ -159,6 +177,11 @@ export const BALANCE = {
       tick: 0.35,
       /** Il raggio parte a leadDeg dal cannone e gli passa sopra. */
       leadDeg: 35,
+      /** Leggibilità (v26): settore rosso che mostra l'area spazzata (raggio esterno, opacità), durata del lampo rosso e della scritta al colpo. */
+      zoneOuter: 4.6,
+      zoneAlpha: 0.14,
+      hitFlash: 0.45,
+      hitMsg: 1.3,
     },
     rain: {
       /** Asteroidi piccoli: base + perWave × ondata, al massimo max, in span s. */
@@ -170,6 +193,16 @@ export const BALANCE = {
       hpFrac: 0.5,
       speedMult: 1.25,
     },
+  },
+
+  /**
+   * Vita della Terra nello shop (v26). Riparazione: +amount HP, prezzo base × growth^acquisti, mai oltre priceMax,
+   * al massimo maxBuys per partita. Scafo: +perLevel HP di vita massima per livello (si ripara della stessa quantità).
+   */
+  life: {
+    baseMax: 100,
+    heal: { amount: 25, base: 45, growth: 1.3, priceMax: 400, maxBuys: 10 },
+    hull: { perLevel: 10, base: 90, growth: 1.45, maxLevel: 5 },
   },
 
   /** Upgrade dei missili. */

@@ -44,12 +44,18 @@ export type DefenseState = {
   shop: boolean;
   shopKind: "wave" | "freeze" | null;
   guide: boolean;
+  /** v26: vita massima (livello scafo) e riparazioni comprate in questa partita. */
+  hullLevel: number;
+  healBought: number;
 };
 
 /** Partita salvata a fine ondata, per riprendere dopo un ricarica. */
 type RunSave = {
   wave: number;
   earthHP: number;
+  /** v26: assenti nei salvataggi vecchi (valgono 0). */
+  hullLevel: number;
+  healBought: number;
   exp: number;
   score: number;
   lunarEnergy: number;
@@ -123,6 +129,11 @@ type BossRT = {
   goalR: number;
   rVel: number;
   hopT: number;
+  /** v26, fase 2 dell'Anomalo: ciclo lenta → avviso → scatto e tempo rimasto nella tappa. */
+  cs: "slow" | "tele" | "dash";
+  cT: number;
+  /** Freccia dello scatto (figlia del rig) mostrata solo durante l'avviso. */
+  arrow: THREE.Mesh | null;
   last: { kind: "crit" | "hull" | "armor" | "ricochet"; dmg: number; base: number } | null;
   /** Test: boss fermo, scudi fermi, ciclo e attacchi in pausa. */
   hold: boolean;
@@ -218,9 +229,13 @@ function migrateRun(raw: unknown): RunSave | null {
     .map((t) => ({ kind: (t.kind === "missile" || t.kind === "mortar" ? t.kind : "cannon") as TurretKind, angle: t.angle }))
     .slice(0, BALANCE.turrets.max);
   const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+  const hullLevel = Math.max(0, Math.min(BALANCE.life.hull.maxLevel, Math.floor(num(r.hullLevel, 0))));
+  const healBought = Math.max(0, Math.min(BALANCE.life.heal.maxBuys, Math.floor(num(r.healBought, 0))));
   return {
     wave: Math.floor(r.wave),
-    earthHP: Math.max(1, Math.min(100, num(r.earthHP, 100))),
+    earthHP: Math.max(1, Math.min(BALANCE.life.baseMax + BALANCE.life.hull.perLevel * hullLevel, num(r.earthHP, BALANCE.life.baseMax))),
+    hullLevel,
+    healBought,
     exp: Math.max(0, num(r.exp, 0)),
     score: Math.max(0, num(r.score, 0)),
     lunarEnergy: Math.max(0, Math.min(100, num(r.lunarEnergy, 0))),
@@ -293,7 +308,9 @@ export function createDefenseMode(hooks: DefenseHooks) {
   const state: DefenseState = {
     active: false,
     wave: 1,
-    earthHP: 100,
+    earthHP: BALANCE.life.baseMax,
+    hullLevel: 0,
+    healBought: 0,
     exp: 0,
     score: 0,
     lunarEnergy: 0,
@@ -455,6 +472,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
   }
 
   function freshArcade() {
+    state.hullLevel = 0;
+    state.healBought = 0;
     state.missile = "singolo";
     state.mainGun = "singolo";
     state.gunLevels = startGuns();
@@ -547,6 +566,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
     savedRun = {
       wave: state.wave,
       earthHP: state.earthHP,
+      hullLevel: state.hullLevel,
+      healBought: state.healBought,
       exp: state.exp,
       score: state.score,
       lunarEnergy: state.lunarEnergy,
@@ -573,6 +594,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
   function resumeRun(run: RunSave) {
     freshArcade();
     state.wave = run.wave;
+    state.hullLevel = run.hullLevel;
+    state.healBought = run.healBought;
     state.earthHP = run.earthHP;
     state.exp = run.exp;
     state.score = run.score;
@@ -617,6 +640,19 @@ export function createDefenseMode(hooks: DefenseHooks) {
     treasureAt = state.wave >= t.minWave && Math.random() < t.chancePerWave
       ? Math.floor(trashQuota * (0.3 + Math.random() * 0.5))
       : -1;
+  }
+
+  /** Vita massima della Terra: base + livelli di scafo comprati. */
+  function maxHP() {
+    return BALANCE.life.baseMax + BALANCE.life.hull.perLevel * state.hullLevel;
+  }
+  function healPrice() {
+    const h = BALANCE.life.heal;
+    return Math.min(h.priceMax, Math.round(h.base * h.growth ** state.healBought));
+  }
+  function hullPrice() {
+    const h = BALANCE.life.hull;
+    return state.hullLevel >= h.maxLevel ? null : Math.round(h.base * h.growth ** state.hullLevel);
   }
 
   type ShopAction = { id: string; label: string; cost: number | null; disabled: boolean };
@@ -756,6 +792,54 @@ export function createDefenseMode(hooks: DefenseHooks) {
           main: null,
         };
       });
+    // v26: vita della Terra (riparazione e scafo) e guida agli attacchi dei boss.
+    const LF = BALANCE.life;
+    const hpNow = Math.round(state.earthHP);
+    const healCost = healPrice();
+    const healMaxed = state.healBought >= LF.heal.maxBuys;
+    const healFull = state.earthHP >= maxHP() - 0.5;
+    const hullCost = hullPrice();
+    const life: ShopCard[] = [
+      {
+        key: "life-heal", name: "Riparazione", icon: "life-heal",
+        copy: `Ripara la Terra di ${LF.heal.amount} HP. Il prezzo cresce a ogni acquisto.`,
+        stat: `Terra ${hpNow}/${maxHP()} HP · riparazioni ${state.healBought}/${LF.heal.maxBuys}`,
+        level: null, max: 0, selected: false,
+        main: healMaxed
+          ? { id: "life-heal", label: "Max", cost: null, disabled: true }
+          : healFull
+            ? { id: "life-heal", label: "Terra intatta", cost: null, disabled: true }
+            : { id: "life-heal", label: "Ripara", cost: healCost, disabled: exp < healCost },
+        side: null,
+      },
+      {
+        key: "up-hull", name: "Scafo rinforzato", icon: "up-hull",
+        copy: `Ogni livello: +${LF.hull.perLevel} HP di vita massima e ripara della stessa quantità.`,
+        stat: `Vita massima ${maxHP()} HP`,
+        level: state.hullLevel, max: LF.hull.maxLevel, selected: false, main: null,
+        side: {
+          id: "up-hull",
+          label: hullCost == null ? "Max" : state.hullLevel === 0 ? "Compra" : "Liv. +1",
+          cost: hullCost,
+          disabled: hullCost == null || exp < hullCost,
+        },
+      },
+    ];
+    const BL = BALANCE.boss.laser;
+    const guide: ShopCard[] = [
+      {
+        key: "info-laser", name: "Laser del boss", icon: "info-laser",
+        copy: `Il boss spara un raggio rosso che spazza un arco di ${BL.arcDeg}° attorno alla Terra. Sposta il cannone fuori dal raggio: se lo tocca perdi ${BL.dmg} HP ogni ${BL.tick.toFixed(2).replace(".", ",")} s (lo scudo lo assorbe).`,
+        stat: "Preavviso di " + fmt(BL.warn) + " s, poi il raggio passa",
+        level: null, max: 0, selected: false, main: null, side: null,
+      },
+      {
+        key: "info-rain", name: "Pioggia di asteroidi", icon: "info-rain",
+        copy: "Il boss lancia una raffica di piccoli asteroidi dai bordi: abbattili prima che arrivino alla Terra.",
+        stat: "Ogni asteroide ha poca vita",
+        level: null, max: 0, selected: false, main: null, side: null,
+      },
+    ];
     type Group = { key: string; title: string; note: string; cards: ShopCard[] };
     const tab = (key: string, title: string, groups: Group[]) => ({
       key,
@@ -772,6 +856,10 @@ export function createDefenseMode(hooks: DefenseHooks) {
         { key: "tower-place", title: `Piazza · ${turrets.length}/${BALANCE.turrets.max}`, note: `Ogni torretta in più costa il ${Math.round((BALANCE.turrets.growth - 1) * 100)}% in più.`, cards: towers.slice(0, 3) },
         { key: "tower-pow", title: "Potenziamenti per tutte", note: "", cards: towers.slice(3) },
       ]),
+      tab("life", "Terra", [
+        { key: "life-buy", title: "Vita", note: "Cura la Terra o alza la vita massima. Più compri, più costa.", cards: life },
+        { key: "life-guide", title: "Attacchi dei boss", note: "", cards: guide },
+      ]),
       tab("missile", "Missili", launchers
         ? [
             { key: "wh", title: "Testate", note: "Più è potente, più tarda a ricaricare.", cards: warheads.slice(0, MISSILES.length) },
@@ -779,6 +867,22 @@ export function createDefenseMode(hooks: DefenseHooks) {
           ]
         : [{ key: "wh", title: "Testate", note: "Piazza un lancia-missili (scheda Torrette) per scegliere le testate.", cards: [] }]),
     ];
+  }
+
+  /** Avvisi grandi in HUD: laser (preavviso, raggio, colpo) e scatto del nucleo. */
+  function bossAlert() {
+    const bossE = enemies.find((e) => e.bt);
+    if (laser && enemies.indexOf(laser.src) >= 0) {
+      const inZone = Math.abs(angDelta(aimAngle, laser.ang)) <= rad(BALANCE.boss.laser.halfWidthDeg);
+      if (laserMsgT > 0) return { kind: "laser", text: laserMsgTxt, hot: true };
+      if (laser.warn > 0) return { kind: "laser", text: "Laser! Sposta la mira", hot: false };
+      return { kind: "laser", text: inZone ? "Esci dal raggio!" : "Laser in corso: resta fuori dal raggio", hot: inZone };
+    }
+    if (laserMsgT > 0) return { kind: "laser", text: laserMsgTxt, hot: true };
+    if (bossE?.bt && bossE.bt.phase === 2 && bossE.bt.kind === "anomalo" && bossE.bt.cs === "tele") {
+      return { kind: "dash", text: "Scatto in arrivo!", hot: false };
+    }
+    return null;
   }
 
   function snapshot() {
@@ -812,6 +916,9 @@ export function createDefenseMode(hooks: DefenseHooks) {
       placeMsg,
       paused,
       bossHint,
+      earthMax: maxHP(),
+      bossAlert: bossAlert(),
+      laserFlash: laserFlashT > 0 ? Math.min(1, laserFlashT / BALANCE.boss.laser.hitFlash) : 0,
       resume: state.guide && savedRun ? { wave: savedRun.wave, exp: Math.floor(savedRun.exp) } : null,
       turrets: turrets.map((t) => ({ kind: t.kind, angle: t.angle })),
       turretCount: turrets.length,
@@ -1255,7 +1362,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const bt: BossRT = {
       kind, phase: 1, rig, shields, core, weakT: 0, exposed: false, warned: false,
       attackT: BB.attackEvery * 0.5, nextAtk: Math.random() < 0.5 ? "laser" : "rain", swing: 0, flash: 0,
-      goalR: 0, rVel: 0, hopT: 0, last: null, hold: false,
+      goalR: 0, rVel: 0, hopT: 0, cs: "slow", cT: BB.anomalo.coreSlowTime, arrow: null, last: null, hold: false,
     };
     const base = BB.hpBase + state.wave * BB.hpPerWave;
     const hp = kind === "madre" ? base : BB.anomalo.armorHitsBase + state.wave * BB.anomalo.armorHitsPerWave;
@@ -1467,7 +1574,11 @@ export function createDefenseMode(hooks: DefenseHooks) {
    * dai bordi, fatta con i detriti normali). Cambiano solo il movimento e la difesa: scudi che fanno rimbalzare
    * i colpi (Madre) oppure corazza da frantumare e nucleo che cambia quota (Anomalo). */
   const rad = (deg: number) => (deg * Math.PI) / 180;
-  let laser: { mesh: THREE.Mesh; ang: number; dir: number; swept: number; warn: number; tickT: number; src: Enemy } | null = null;
+  let laser: { mesh: THREE.Mesh; zone: THREE.Mesh; ang: number; dir: number; swept: number; warn: number; tickT: number; src: Enemy } | null = null;
+  /** v26: lampo rosso e scritta quando il laser colpisce il cannone. */
+  let laserFlashT = 0;
+  let laserMsgT = 0;
+  let laserMsgTxt = "";
   let rainLeft = 0;
   let rainT = 0;
   let rainEvery = 0.2;
@@ -1476,6 +1587,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
   type Fx = { obj: THREE.Object3D; life: number; max: number; rise: number };
   const fx: Fx[] = [];
   let critTex: THREE.CanvasTexture | null = null;
+  const popTex = new Map<string, THREE.CanvasTexture>();
 
   /** Audio sintetizzato con WebAudio, creato al primo tocco (i browser lo richiedono). */
   let actx: AudioContext | null = null;
@@ -1584,6 +1696,9 @@ export function createDefenseMode(hooks: DefenseHooks) {
     b.weakT = 0;
     b.hopT = 0;
     b.rVel = 0;
+    b.cs = "slow";
+    b.cT = A.coreSlowTime;
+    b.attackT = Math.max(b.attackT, BB.attackEvery * A.coreAttackMult * 0.5);
     b.goalR = e.mesh.position.length();
   }
 
@@ -1646,7 +1761,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const BB = BALANCE.boss;
     if (base <= 0) return;
     const armor = b.kind === "anomalo" && b.phase === 1;
-    const d = armor ? (crit ? BB.critMult : 1) : base * (crit ? BB.critMult : area && b.exposed ? 1 : BB.offMult);
+    const off = b.kind === "anomalo" ? BB.anomalo.coreOffMult : BB.offMult;
+    const d = armor ? (crit ? BB.critMult : 1) : base * (crit ? BB.critMult : area && b.exposed ? 1 : off);
     e.hp -= d;
     b.last = { kind: crit ? "crit" : armor ? "armor" : "hull", dmg: d, base };
     if (crit) critFx(at);
@@ -1686,6 +1802,36 @@ export function createDefenseMode(hooks: DefenseHooks) {
     if (boss?.bt && !reduceMotion) boss.bt.flash = 0.12;
   }
 
+  /** Scritta che sale (ferma con riduzione del movimento), per danni e messaggi in scena. */
+  function popText(at: THREE.Vector3, text: string, color: string) {
+    const key = `${text}|${color}`;
+    let tex = popTex.get(key);
+    if (!tex) {
+      const c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 96;
+      const g = c.getContext("2d");
+      if (g) {
+        g.font = "900 56px system-ui, sans-serif";
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.lineWidth = 9;
+        g.strokeStyle = "#1a0008";
+        g.strokeText(text, 128, 48);
+        g.fillStyle = color;
+        g.fillText(text, 128, 48);
+      }
+      tex = new THREE.CanvasTexture(c);
+      popTex.set(key, tex);
+    }
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    sp.scale.set(1.5, 0.56, 1);
+    sp.position.copy(at);
+    sp.renderOrder = 9;
+    hooks.getScene().add(sp);
+    fx.push({ obj: sp, life: 1.0, max: 1.0, rise: reduceMotion ? 0 : 0.55 });
+  }
+
   function tickFx(dt: number) {
     for (let i = fx.length - 1; i >= 0; i -= 1) {
       const f = fx[i];
@@ -1723,18 +1869,37 @@ export function createDefenseMode(hooks: DefenseHooks) {
       pos.lerp(tmpA, 1 - Math.exp(-dt * 2.5));
       return;
     }
-    // Nucleo instabile: salta tra quota vicina, media e lontana con un rimbalzo a molla, girando veloce.
+    // Nucleo instabile (v26): fase LENTA lunga (si colpisce), avviso fermo e luminoso, scatto breve con rimbalzo.
     const A = BALANCE.boss.anomalo;
     const near = MOON_ORBIT + e.radius + A.coreNear;
     const far = Math.max(near + 0.5, A.coreFar);
-    b.hopT -= dt;
-    if (b.hopT <= 0) {
-      b.hopT = A.coreHopEvery;
-      const opts = [near, (near + far) / 2, far].filter((r) => Math.abs(r - b.goalR) > 0.3);
-      b.goalR = opts[Math.floor(Math.random() * opts.length)] ?? far;
+    const mid = (near + far) / 2;
+    b.cT -= dt;
+    if (b.cT <= 0) {
+      if (b.cs === "slow") {
+        b.cs = "tele";
+        b.cT = A.coreTeleTime;
+        // Quota d'arrivo: da vicina e lontana si va all'altro estremo (70%), dalla media a caso.
+        const cur = b.goalR;
+        const goalNear = Math.abs(cur - near) < 0.3;
+        const goalFar = Math.abs(cur - far) < 0.3;
+        const ext = goalNear ? far : goalFar ? near : Math.random() < 0.5 ? near : far;
+        const alt = goalNear || goalFar ? mid : cur < mid ? far : near;
+        b.goalR = goalNear || goalFar ? (Math.random() < 0.7 ? ext : alt) : ext;
+        if (Math.random() < 0.5) e.strafe = -e.strafe;
+      } else if (b.cs === "tele") {
+        b.cs = "dash";
+        b.cT = A.coreDashTime;
+        sfx("rimbalzo");
+      } else {
+        b.cs = "slow";
+        b.cT = A.coreSlowTime;
+      }
     }
+    const spin = b.cs === "dash" ? A.coreDashSpin : b.cs === "slow" ? A.coreSlowSpin : 0;
+    const stiff = b.cs === "dash" ? A.coreStiff : b.cs === "slow" ? A.coreSlowStiff : 0;
     let r = Math.max(0.001, pos.length());
-    b.rVel += (b.goalR - r) * A.coreStiff * dt;
+    b.rVel += (b.goalR - r) * stiff * dt;
     b.rVel *= Math.exp(-A.coreDamp * dt);
     r += b.rVel * dt;
     const floor = MOON_ORBIT + e.radius + 0.15;
@@ -1742,8 +1907,41 @@ export function createDefenseMode(hooks: DefenseHooks) {
       r = floor;
       b.rVel = Math.abs(b.rVel);
     }
-    const th = Math.atan2(pos.y, pos.x) + e.strafe * A.coreSpin * dt;
+    const th = Math.atan2(pos.y, pos.x) + e.strafe * spin * dt;
     pos.set(Math.cos(th) * r, Math.sin(th) * r, 0);
+  }
+
+  /** Freccia dello scatto: parte dal nucleo e punta dove andrà (tangente + salto di quota). */
+  function dashArrow(e: Enemy) {
+    const b = e.bt!;
+    const A = BALANCE.boss.anomalo;
+    if (!b.arrow) {
+      b.arrow = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ color: 0xffa23c, transparent: true, opacity: 0, depthTest: false, blending: THREE.AdditiveBlending }),
+      );
+      b.arrow.renderOrder = 8;
+      b.rig.add(b.arrow);
+    }
+    const mat = b.arrow.material as THREE.MeshBasicMaterial;
+    const show = b.phase === 2 && b.cs === "tele";
+    b.arrow.visible = show;
+    if (!show) return;
+    const pos = e.mesh.position;
+    const r = Math.max(0.001, pos.length());
+    const rad = Math.sign(b.goalR - r) * Math.min(1, Math.abs(b.goalR - r) / 1.2);
+    const tx = (-pos.y / r) * e.strafe;
+    const ty = (pos.x / r) * e.strafe;
+    const dx = tx * 0.8 + (pos.x / r) * rad;
+    const dy = ty * 0.8 + (pos.y / r) * rad;
+    const n = Math.hypot(dx, dy) || 1;
+    const ux = dx / n;
+    const uy = dy / n;
+    const off = visualRadius(e) + A.dashArrowLen / 2 + 0.05;
+    b.arrow.position.set(ux * off, uy * off, 0.1);
+    b.arrow.rotation.z = Math.atan2(uy, ux);
+    b.arrow.scale.set(A.dashArrowLen, A.dashArrowWidth, 1);
+    mat.opacity = reduceMotion ? 0.8 : 0.55 + 0.4 * Math.sin(performance.now() * 0.025);
   }
 
   /** Ciclo del punto debole, scudi, attacchi comuni. */
@@ -1755,7 +1953,30 @@ export function createDefenseMode(hooks: DefenseHooks) {
       // Rig fermo rispetto allo schermo anche se lo scafo gira.
       b.rig.rotation.z = -e.mesh.rotation.z;
       const ready = e.entering <= 0 && e.tele <= 0;
-      if (ready && !b.hold) {
+      const core2 = b.kind === "anomalo" && b.phase === 2;
+      if (ready && !b.hold && core2) {
+        // Nucleo instabile: il punto debole si apre nella fase lenta e si chiude all'avviso dello scatto.
+        b.swing += dt;
+        const A = BALANCE.boss.anomalo;
+        if (b.cs === "slow") {
+          const el = A.coreSlowTime - b.cT;
+          if (!b.warned && el >= Math.max(0, A.coreWeakDelay - BB.weakWarn)) {
+            b.warned = true;
+            sfx("carica");
+          }
+          if (el >= A.coreWeakDelay) b.exposed = true;
+        } else {
+          b.exposed = false;
+          b.warned = false;
+        }
+        b.attackT -= dt;
+        if (b.attackT <= 0 && !laser && rainLeft <= 0) {
+          b.attackT = BB.attackEvery * A.coreAttackMult;
+          if (b.nextAtk === "laser") startLaser(e);
+          else startRain();
+          b.nextAtk = b.nextAtk === "laser" ? "rain" : "laser";
+        }
+      } else if (ready && !b.hold) {
         b.swing += dt;
         b.weakT += dt;
         if (!b.exposed) {
@@ -1794,16 +2015,20 @@ export function createDefenseMode(hooks: DefenseHooks) {
       // Nucleo: spento, poi pulsa durante la carica, acceso quando è scoperto.
       const cm = b.core.material as THREE.MeshBasicMaterial;
       const pulse = reduceMotion ? 0.5 : 0.5 + 0.5 * Math.sin(performance.now() * 0.03);
-      cm.opacity = b.exposed ? 1 : b.warned ? 0.35 + 0.5 * pulse : 0.22;
-      cm.color.setHex(b.exposed ? 0xfff066 : 0xff3b6b);
-      const k = (b.phase === 2 ? BALANCE.boss.anomalo.coreScale : 1) * (b.exposed ? 1.35 : 1);
+      const dashTele = core2 && b.cs === "tele";
+      cm.opacity = dashTele ? 0.55 + 0.45 * pulse : b.exposed ? 1 : b.warned ? 0.35 + 0.5 * pulse : 0.22;
+      cm.color.setHex(dashTele ? 0xffa23c : b.exposed ? 0xfff066 : 0xff3b6b);
+      const k = (b.phase === 2 ? BALANCE.boss.anomalo.coreScale : 1) * (b.exposed ? 1.35 : dashTele ? 1.2 + 0.25 * pulse : 1);
       b.core.scale.setScalar(k);
+      if (b.kind === "anomalo") dashArrow(e);
       const mat = e.mesh.material as THREE.MeshStandardMaterial;
       if (b.flash > 0) {
         b.flash = Math.max(0, b.flash - dt);
         mat.emissiveIntensity = 2.4;
       }
     }
+    laserFlashT = Math.max(0, laserFlashT - dt);
+    laserMsgT = Math.max(0, laserMsgT - dt);
     tickLaser(dt);
     if (phase !== "play") return;
     tickRain(dt);
@@ -1818,7 +2043,17 @@ export function createDefenseMode(hooks: DefenseHooks) {
     );
     mesh.renderOrder = 7;
     hooks.getScene().add(mesh);
-    laser = { mesh, ang: aimAngle - dir * rad(L.leadDeg), dir, swept: 0, warn: L.warn, tickT: 0, src };
+    // Settore rosso: l'area che il raggio spazzerà, visibile già durante l'avviso.
+    const ang0 = aimAngle - dir * rad(L.leadDeg);
+    const arc = rad(L.arcDeg);
+    const zone = new THREE.Mesh(
+      new THREE.RingGeometry(RIM + 0.05, L.zoneOuter, 48, 1, dir > 0 ? ang0 : ang0 - arc, arc),
+      new THREE.MeshBasicMaterial({ color: 0xff2a3d, transparent: true, opacity: L.zoneAlpha, depthTest: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    );
+    zone.renderOrder = 6;
+    zone.position.z = 0.02;
+    hooks.getScene().add(zone);
+    laser = { mesh, zone, ang: ang0, dir, swept: 0, warn: L.warn, tickT: 0, src };
     bossStats.lasers += 1;
     sfx("laser");
   }
@@ -1826,6 +2061,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
   function clearLaser() {
     if (!laser) return;
     disposeObject(laser.mesh);
+    disposeObject(laser.zone);
     laser = null;
   }
 
@@ -1854,7 +2090,13 @@ export function createDefenseMode(hooks: DefenseHooks) {
         if (z.tickT <= 0) {
           z.tickT = L.tick;
           bossStats.laserHits += 1;
+          const absorbed = state.shield > 0;
           hurtEarth(L.dmg, new THREE.Vector3(ex, ey, 0));
+          // Feedback: lampo rosso, numero di danno sul cannone e scritta.
+          laserFlashT = reduceMotion ? L.hitFlash * 0.5 : L.hitFlash;
+          laserMsgT = L.hitMsg;
+          laserMsgTxt = absorbed ? "Laser! Lo scudo lo ha assorbito" : `Colpito dal laser! −${L.dmg} HP`;
+          popText(new THREE.Vector3(Math.cos(aimAngle) * (RIM + 0.55), Math.sin(aimAngle) * (RIM + 0.55), 0.3), absorbed ? "Scudo!" : `−${L.dmg} HP`, absorbed ? "#8ee7ff" : "#ff4d5e");
           if (phase !== "play") return;
         }
       } else z.tickT = 0;
@@ -1866,6 +2108,9 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const flicker = reduceMotion ? 1 : 0.85 + 0.15 * Math.sin(performance.now() * 0.04);
     z.mesh.scale.set(len, z.warn > 0 ? 0.03 : 0.12 * flicker, 1);
     (z.mesh.material as THREE.MeshBasicMaterial).opacity = z.warn > 0 ? 0.35 : 0.85;
+    // Il settore pulsa durante l'avviso, poi resta più tenue mentre il raggio passa.
+    const zp = reduceMotion ? 1.6 : 1 + 1.4 * (0.5 + 0.5 * Math.sin(performance.now() * 0.014));
+    (z.zone.material as THREE.MeshBasicMaterial).opacity = z.warn > 0 ? L.zoneAlpha * zp : L.zoneAlpha * 0.9;
   }
 
   function startRain() {
@@ -2610,7 +2855,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
           } else if (d.kind === "freeze") {
             state.freezeLeft = Math.max(state.freezeLeft, 4.2);
           } else {
-            state.earthHP = Math.min(100, state.earthHP + 22);
+            state.earthHP = Math.min(maxHP(), state.earthHP + 22);
           }
           const color = d.kind === "repair" ? 0x3ee0a0 : d.kind === "freeze" ? 0xd7f4ff : 0x8ee7ff;
           burst(d.mesh.position, color, 8);
@@ -2818,7 +3063,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     if (phase !== "idle") return;
     phase = "enter";
     state.active = true;
-    state.earthHP = 100;
+    state.earthHP = BALANCE.life.baseMax;
     state.exp = 0;
     state.score = 0;
     state.lunarEnergy = 0;
@@ -2922,6 +3167,24 @@ export function createDefenseMode(hooks: DefenseHooks) {
       return true;
     }
     if (paused) return false;
+    if (state.shop && state.shopKind === "wave" && type === "life-heal") {
+      const price = healPrice();
+      if (state.healBought >= BALANCE.life.heal.maxBuys || state.earthHP >= maxHP() - 0.5 || state.exp < price) return false;
+      state.exp -= price;
+      state.healBought += 1;
+      state.earthHP = Math.min(maxHP(), state.earthHP + BALANCE.life.heal.amount);
+      burst(new THREE.Vector3(0, 0, 0), 0x3ee0a0, 14);
+      return true;
+    }
+    if (state.shop && state.shopKind === "wave" && type === "up-hull") {
+      const price = hullPrice();
+      if (price == null || state.exp < price) return false;
+      state.exp -= price;
+      state.hullLevel += 1;
+      state.earthHP = Math.min(maxHP(), state.earthHP + BALANCE.life.hull.perLevel);
+      burst(new THREE.Vector3(0, 0, 0), 0x8ee7ff, 14);
+      return true;
+    }
     if (type === "freeze-shop") {
       if (state.guide || state.shop || state.freezeLeft <= 0) return false;
       state.shop = true;
@@ -3101,7 +3364,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       fireCooldown = 99;
       state.freezeLeft = 0;
       state.shop = false;
-      state.earthHP = 100;
+      state.earthHP = maxHP();
     },
     spawnDummy: (opts: { x: number; y: number; radius?: number; hp?: number; boss?: boolean; treasure?: boolean; entering?: number }) => {
       const radius = opts.radius ?? 0.16;
@@ -3194,15 +3457,22 @@ export function createDefenseMode(hooks: DefenseHooks) {
       return {
         id: e.id, kind: b.kind, phase: b.phase, exposed: b.exposed, warned: b.warned, hp: e.hp, maxHp: e.maxHp,
         radius: e.radius, visual: visualRadius(e), x: e.mesh.position.x, y: e.mesh.position.y, r: e.mesh.position.length(),
-        goalR: b.goalR, targetable: targetable(e), shields: b.kind === "madre" ? shieldAngles(e) : [], last: b.last,
-        laser: laser ? { ang: laser.ang, warn: laser.warn, swept: laser.swept } : null, rainLeft,
+        goalR: b.goalR, cs: b.cs, cT: b.cT, arrow: Boolean(b.arrow?.visible), alert: bossAlert(), laserFlash: laserFlashT, targetable: targetable(e), shields: b.kind === "madre" ? shieldAngles(e) : [], last: b.last,
+        laser: laser ? { ang: laser.ang, warn: laser.warn, swept: laser.swept, zone: laser.zone.visible } : null, rainLeft,
         stats: { ...bossStats }, sounds: { ...sounds }, fx: fx.length, aim: aimAngle, earthHP: state.earthHP,
         enemies: enemies.length, small: enemies.filter((x) => x.small).length,
       };
     },
-    bossSet: (o: { exposed?: boolean; hold?: boolean; attack?: "laser" | "rain"; aim?: number; hp?: number; strafe?: number }) => {
+    bossSet: (o: { exposed?: boolean; hold?: boolean; attack?: "laser" | "rain"; aim?: number; hp?: number; strafe?: number; at?: { x: number; y: number }; cs?: "slow" | "tele" | "dash"; cT?: number }) => {
       const e = enemies.find((x) => x.bt);
       if (!e?.bt) return false;
+      if (o.at) e.mesh.position.set(o.at.x, o.at.y, 0);
+      if (o.cs) {
+        e.bt.exposed = false;
+        e.bt.warned = false;
+        e.bt.cs = o.cs;
+        e.bt.cT = o.cT ?? BALANCE.boss.anomalo[o.cs === "slow" ? "coreSlowTime" : o.cs === "tele" ? "coreTeleTime" : "coreDashTime"];
+      }
       if (o.exposed != null) {
         e.bt.exposed = o.exposed;
         e.bt.warned = o.exposed;
