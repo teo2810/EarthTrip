@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { BALANCE, cooldownMult, damageMult, levelCost, turretPrice, type GunId, type TurretKind, type WarheadId } from "./defense-balance";
-import { MODE_NAME, TARGET_HINT, TARGET_IDS, TARGET_NAME, canUseMode, chooseTarget, isTargetId, modePrice, modeSpec, modesFor, type ModeSpec, type TargetId, type TurretModeId } from "./turret-modes";
+import { MODE_NAME, TARGET_HINT, TARGET_IDS, TARGET_NAME, canUseMode, chooseTarget, isTargetId, modePrice, modeSpec, modesFor, upgradeHint, type ModeSpec, type TargetId, type TurretModeId } from "./turret-modes";
 
 export type DefenseHooks = {
   getEarth: () => THREE.Object3D;
@@ -852,19 +852,19 @@ export function createDefenseMode(hooks: DefenseHooks) {
     towers.push(
       {
         key: "up-rate", name: "Cadenza", icon: "up-rate", copy: "",
-        stat: `Ricarica torrette −${Math.round((1 - turretRate()) * 100)}%`,
+        stat: upgradeHint(state.turretRate, tu.rate.perLevel, BALANCE.maxLevel, "rate"),
         level: state.turretRate, max: BALANCE.maxLevel, selected: false, main: null,
         side: upAction("up-rate", tu.rate.base, state.turretRate),
       },
       {
         key: "up-range", name: "Gittata", icon: "up-range", copy: "",
-        stat: `Tutte le torrette +${Math.round(tu.range.perLevel * state.turretRange * 100)}%`,
+        stat: upgradeHint(state.turretRange, tu.range.perLevel, BALANCE.maxLevel, "plus"),
         level: state.turretRange, max: BALANCE.maxLevel, selected: false, main: null,
         side: upAction("up-range", tu.range.base, state.turretRange),
       },
       {
         key: "up-cal", name: "Calibro", icon: "up-cal", copy: "",
-        stat: `${calibreTier().name} · danno torrette +${Math.round((turretDamage() - 1) * 100)}%`,
+        stat: `${calibreTier().name} · ${upgradeHint(state.turretCalibre, tu.calibre.perLevel, BALANCE.maxLevel, "plus")}`,
         level: state.turretCalibre, max: BALANCE.maxLevel, selected: false, main: null,
         side: upAction("up-cal", tu.calibre.base, state.turretCalibre),
       },
@@ -892,13 +892,13 @@ export function createDefenseMode(hooks: DefenseHooks) {
     warheads.push(
       {
         key: "up-reload", name: "Ricarica rapida", icon: "up-reload", copy: "",
-        stat: `Ricarica missili −${Math.round((1 - 1 / (1 + mu.reload.perLevel * state.missileReload)) * 100)}%`,
+        stat: upgradeHint(state.missileReload, mu.reload.perLevel, BALANCE.maxLevel, "rate"),
         level: state.missileReload, max: BALANCE.maxLevel, selected: false, main: null,
         side: upAction("up-reload", mu.reload.base, state.missileReload),
       },
       {
         key: "up-radius", name: "Raggio esplosione", icon: "up-radius", copy: "",
-        stat: `Raggio +${Math.round(mu.radius.perLevel * state.missileRadius * 100)}%`,
+        stat: upgradeHint(state.missileRadius, mu.radius.perLevel, BALANCE.maxLevel, "plus"),
         level: state.missileRadius, max: BALANCE.maxLevel, selected: false, main: null,
         side: upAction("up-radius", mu.radius.base, state.missileRadius),
       },
@@ -1010,7 +1010,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
             { key: "wh", title: "Testate", note: "Più è potente, più tarda a ricaricare.", cards: warheads.slice(0, MISSILES.length) },
             { key: "wh-pow", title: "Potenziamenti", note: "", cards: warheads.slice(MISSILES.length) },
           ]
-        : [{ key: "wh", title: "Testate", note: "Piazza un lancia-missili (scheda Torrette) per scegliere le testate.", cards: [] }]),
+        : [{ key: "wh", title: "Testate", note: "Piazza un lancia-missili per scegliere le testate.", cards: [] }]),
     ];
   }
 

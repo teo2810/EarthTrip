@@ -1,5 +1,13 @@
 # Changelog
 
+## v29 · 2026-12-04
+
+- Shop di fine ondata: pannello a misura fissa per tutte le schede (intestazione, barra delle schede e piè di pagina fermi; scorre solo il contenuto). Su Missili il riquadro non si rimpicciolisce più né si centra in verticale.
+- Barra delle schede a quattro colonne di larghezza uguale, pillola attiva insetta che non copre le etichette né il bordo (anche a 390).
+- Pulsante **Indietro** sempre visibile: torna alla scheda precedente, spento (ma visibile) sulla prima. Dalla scheda Missili senza lancia-missili, **Vai alle Torrette** apre quella scheda.
+- Grafica: font sans nello shop, mono solo per i numeri (punti, prezzi, livelli); spaziatura uniforme; scrollbar con `scrollbar-gutter` che non copre le card; pulsanti prezzo allineati a larghezza fissa. A Liv. 0 gli upgrade mostrano «prossimo: +8%» (o −8%) invece di ±0%.
+- Service worker: cache `earthtrip-v29`, rete-prima, senza `skipWaiting` né ricarica automatica.
+
 ## v28 · 2026-12-04
 
 - **Gittate ridotte.** Le armi coprivano quasi tutto lo schermo già a livello base (cannone torretta 16, mortaio 5,8, testate 4,35–22), così nessuno comprava la portata. Nuove gittate base in `BALANCE`: cannone torretta 2,8 (era 16), mortaio 2,4 (era 5,8), testate Singolo 2,9 (16), Rada 2,6 (14), Grappolo 2,5 (4,35), Ricerca 3,2 (22), Termobarica 2,5 (7,5); mortaio 2,5 (era 5,8, poi 2,4). Sono almeno il 25% del raggio visibile anche sul telefono (diagonale di mezzo schermo allo zoom di partenza: ≈ 8,5 desktop, ≈ 9,9 telefono verticale; base minima 2,5). Prima di questa versione cannone, Rada, Ricerca e Singolo non avevano un limite reale (il colpo volava fino a fine schermo) e le torrette sparavano a qualsiasi bersaglio nel cono: ora il colpo si spegne alla gittata e la torretta spara solo ai bersagli dentro la gittata (distanza dal punto di partenza del colpo, RIM + 0,28). Mortaio coerente: la bomba cade sul bersaglio (minimo 0,6, massimo la gittata) e il filtro usa la stessa distanza. Il cono sfuma a zero esattamente alla gittata reale.

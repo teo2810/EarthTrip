@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { BALANCE } from "./defense-balance.ts";
-import { TARGET_IDS, TARGET_NAME, chooseTarget, isTargetId, MODE_IDS, MODE_NAME, canUseMode, dpsFactor, groupDpsFactor, isModeId, modePrice, modeSpec, modesFor } from "./turret-modes.ts";
+import { TARGET_IDS, TARGET_NAME, chooseTarget, isTargetId, MODE_IDS, MODE_NAME, canUseMode, dpsFactor, groupDpsFactor, isModeId, modePrice, modeSpec, modesFor, upgradeHint } from "./turret-modes.ts";
 
 const KINDS = ["cannon", "missile", "mortar"] as const;
 
@@ -203,5 +203,18 @@ describe("bersaglio delle torrette", () => {
   it("a parità di vita vince il più vicino; senza candidati niente", () => {
     assert.equal(chooseTarget([c(3, 1, 2), c(1, 2, 2)], "forte")?.dTurret, 1);
     assert.equal(chooseTarget([], "vicino"), null);
+  });
+});
+
+describe("testo dei bonus di upgrade (v29)", () => {
+  it("a Liv. 0 non mostra ±0% ma l'effetto del prossimo livello", () => {
+    assert.equal(upgradeHint(0, 0.08, 12, "plus"), "prossimo: +8%");
+    assert.equal(upgradeHint(0, 0.09, 12, "rate"), "prossimo: −8%");
+    assert.ok(!upgradeHint(0, 0.08, 12, "plus").includes("0%"));
+    assert.ok(!upgradeHint(0, 0.09, 12, "rate").includes("0%"));
+  });
+  it("ai livelli successivi mostra il bonus attuale e il prossimo", () => {
+    assert.equal(upgradeHint(1, 0.08, 12, "plus"), "+8% · prossimo: +16%");
+    assert.equal(upgradeHint(12, 0.08, 12, "plus"), "+96%");
   });
 });

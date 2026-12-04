@@ -125,3 +125,13 @@ export function chooseTarget<T extends TargetCand>(cands: readonly T[], mode: Ta
   for (const c of cands) if (best == null || better(c, best)) best = c;
   return best;
 }
+
+/** Testo del bonus di un upgrade a livelli. A Liv. 0 mostra solo l'effetto del prossimo, mai ±0%. */
+export function upgradeHint(level: number, perLevel: number, max: number, kind: "plus" | "rate"): string {
+  const n = (lv: number) =>
+    kind === "plus" ? Math.round(perLevel * lv * 100) : Math.round((1 - 1 / (1 + perLevel * lv)) * 100);
+  const fmt = (lv: number) => `${kind === "rate" ? "−" : "+"}${n(lv)}%`;
+  if (level <= 0) return `prossimo: ${fmt(1)}`;
+  if (level >= max) return fmt(level);
+  return `${fmt(level)} · prossimo: ${fmt(level + 1)}`;
+}
