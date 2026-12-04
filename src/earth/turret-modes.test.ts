@@ -208,8 +208,8 @@ describe("bersaglio delle torrette", () => {
 
 describe("testo dei bonus di upgrade (v29)", () => {
   it("a Liv. 0 non mostra ±0% ma l'effetto del prossimo livello", () => {
-    assert.equal(upgradeHint(0, 0.08, 12, "plus"), "prossimo: +8%");
-    assert.equal(upgradeHint(0, 0.09, 12, "rate"), "prossimo: −8%");
+    assert.equal(upgradeHint(0, 0.08, 12, "plus"), "Prossimo: +8%");
+    assert.equal(upgradeHint(0, 0.09, 12, "rate"), "Prossimo: −8%");
     assert.ok(!upgradeHint(0, 0.08, 12, "plus").includes("0%"));
     assert.ok(!upgradeHint(0, 0.09, 12, "rate").includes("0%"));
   });

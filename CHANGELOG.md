@@ -5,7 +5,7 @@
 - Shop di fine ondata: pannello a misura fissa per tutte le schede (intestazione, barra delle schede e piè di pagina fermi; scorre solo il contenuto). Su Missili il riquadro non si rimpicciolisce più né si centra in verticale.
 - Barra delle schede a quattro colonne di larghezza uguale, pillola attiva insetta che non copre le etichette né il bordo (anche a 390).
 - Pulsante **Indietro** sempre visibile: torna alla scheda precedente, spento (ma visibile) sulla prima. Dalla scheda Missili senza lancia-missili, **Vai alle Torrette** apre quella scheda.
-- Grafica: font sans nello shop, mono solo per i numeri (punti, prezzi, livelli); spaziatura uniforme; scrollbar con `scrollbar-gutter` che non copre le card; pulsanti prezzo allineati a larghezza fissa. A Liv. 0 gli upgrade mostrano «prossimo: +8%» (o −8%) invece di ±0%.
+- Grafica: font sans nello shop, mono solo per i numeri (punti, prezzi, livelli); spaziatura uniforme; scrollbar con `scrollbar-gutter` che non copre le card; pulsanti prezzo allineati a larghezza fissa. A Liv. 0 gli upgrade mostrano «Prossimo: +8%» (o −8%) invece di ±0%.
 - Service worker: cache `earthtrip-v29`, rete-prima, senza `skipWaiting` né ricarica automatica.
 
 ## v28 · 2026-12-04
