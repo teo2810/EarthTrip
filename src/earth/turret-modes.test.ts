@@ -118,10 +118,10 @@ describe("gittata delle torrette (v28)", () => {
     ...Object.entries(BALANCE.missiles).map(([id, m]) => [`testata ${id}`, m.range] as [string, number]),
   ];
 
-  it("a livello base ogni arma copre una parte chiara ma limitata dello schermo (20–42% del raggio visibile)", () => {
+  it("a livello base ogni arma copre una parte chiara ma limitata dello schermo (25–42% del raggio visibile)", () => {
     for (const [name, r] of bases) {
       assert.ok(r / VIEW_DESKTOP >= 0.2 && r / VIEW_DESKTOP <= 0.42, `${name}: ${r}`);
-      assert.ok(r / VIEW_PHONE >= 0.18 && r / VIEW_PHONE <= 0.42, `${name} telefono: ${r}`);
+      assert.ok(r / VIEW_PHONE >= 0.25 && r / VIEW_PHONE <= 0.42, `${name} telefono: ${r}`);
     }
   });
 
@@ -131,7 +131,7 @@ describe("gittata delle torrette (v28)", () => {
     }
   });
 
-  it("la Portata cresce a ogni livello e al massimo non copre tutto lo schermo", () => {
+  it("l'upgrade Gittata cresce a ogni livello e al massimo non copre tutto lo schermo", () => {
     for (let l = 1; l <= BALANCE.maxLevel; l += 1) assert.ok(mult(l) > mult(l - 1));
     assert.ok(Math.abs(mult(BALANCE.maxLevel) - 1.96) < 1e-9);
     for (const [name, r] of bases) {
@@ -150,7 +150,7 @@ describe("gittata delle torrette (v28)", () => {
     assert.ok(BALANCE.turrets.mortar.reach <= BALANCE.turrets.cannon.range);
   });
 
-  it("la Portata costa come gli altri upgrade a livelli", () => {
+  it("l'upgrade Gittata costa come gli altri upgrade a livelli", () => {
     const U = BALANCE.turretUpgrades;
     assert.ok(R.base >= U.rate.base * 0.8 && R.base <= U.calibre.base * 1.2);
   });

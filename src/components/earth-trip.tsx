@@ -87,7 +87,7 @@ export function EarthTrip() {
     return () => cancelAnimationFrame(idFocus);
   }, [defenseActive, defenseState.guide, defenseState.shop, defenseState.paused, defenseState.turretPanel]);
 
-  // T lancia il siluro (solo se il boss è fuori portata: il comando è nell'HUD solo allora).
+  // T lancia il siluro (solo se il boss è fuori gittata: il comando è nell'HUD solo allora).
   useEffect(() => {
     if (!defenseActive) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1004,10 +1004,10 @@ const OFFER_COPY: Record<string, string> = {
   "gun-mitra": "Pioggia di colpi piccoli, un po' imprecisi.",
   "gun-rosa": "Ventaglio a corto raggio, come un colpo a pompa.",
   "arm-cannon": "Spara in avanti nel suo cono e non ruota.",
-  "arm-missile": "Gittata più lunga delle altre. Spara la testata scelta nella scheda Missili.",
+  "arm-missile": "Spara la testata scelta nella scheda Missili: la gittata dipende dalla testata.",
   "arm-mortar": "Bomba ad area sui nemici vicini, lenta.",
   "up-rate": "Tutte le torrette sparano più spesso.",
-  "up-range": "Tutte le torrette tirano più lontano.",
+  "up-range": "Tutte le torrette arrivano più lontano.",
   "up-cal": "Tutte le torrette fanno più danno.",
   "wh-singolo": "Razzo dritto, un solo bersaglio.",
   "wh-rada": "Poco danno, ma rallenta tutto nella zona.",
@@ -1063,7 +1063,7 @@ type HudState = {
   guide?: boolean;
   resume?: { wave: number; exp: number } | null;
   bossHint?: { angle: number; warn?: boolean; tele?: boolean } | null;
-  /** v28: siluro, visibile solo con il boss fuori portata di tutte le armi. */
+  /** v28: siluro, visibile solo con il boss fuori gittata di tutte le armi. */
   torpedo?: { available: boolean; ready: boolean; cd: number; cdMax: number; flying: number } | null;
   placing?: string | null;
   placeMsg?: string;
@@ -1151,7 +1151,7 @@ function ShopCardView({ card, exp, buy }: { card: ShopCard; exp: number; buy: (i
       <span>
         <b>
           {card.name}
-          {card.level != null && card.max > 0 ? <i className="et-lvl">Liv. {card.level}/{card.max}</i> : null}
+          {card.level != null && card.max > 0 ? <i className="et-lvl et-nowrap">Liv. {card.level}/{card.max}</i> : null}
         </b>
         <small>
           {card.copy || OFFER_COPY[card.key] || ""} {card.stat ? <span className="et-stat">{card.stat}.</span> : null}
@@ -1337,11 +1337,11 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
               disabled={!state.torpedo.ready}
               aria-keyshortcuts="T"
               aria-label={state.torpedo.ready ? "Lancia il siluro: spinge il boss verso la zona di tiro (tasto T)" : state.torpedo.flying ? "Siluro in volo" : `Siluro in ricarica, ${Math.ceil(state.torpedo.cd)} secondi`}
-              title="Il boss è fuori portata: il siluro lo spinge verso la zona di tiro (T)"
+              title="Il boss è fuori gittata: il siluro lo spinge verso la zona di tiro (T)"
               onClick={() => buy("torpedo")}
             >
               <IconTorpedo />
-              <span>{state.torpedo.ready ? "Siluro · boss fuori portata" : state.torpedo.flying ? "Siluro in volo…" : `Siluro ${Math.ceil(state.torpedo.cd)} s`}</span>
+              <span>{state.torpedo.ready ? "Siluro · boss fuori gittata" : state.torpedo.flying ? "Siluro in volo…" : `Siluro ${Math.ceil(state.torpedo.cd)} s`}</span>
               <kbd aria-hidden="true">T</kbd>
             </button>
           ) : null}
@@ -1478,7 +1478,7 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
               <ShopCardView key={c.key} card={c} exp={exp} buy={buy} />
             ))}
           </div>
-          <p className="et-tpanel-note">Cadenza e Calibro valgono per tutte le torrette e si comprano nello shop a fine ondata.</p>
+          <p className="et-tpanel-note">Cadenza, Gittata e Calibro valgono per tutte le torrette e si comprano nello shop a fine ondata.</p>
         </section>
       ) : null}
       {guide ? (
@@ -1488,9 +1488,9 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
               <h2 id="et-guide-title">Difendi la Terra</h2>
             </header>
             <ol className="et-guide-list">
-              <li><b>Mira.</b> Trascina sullo schermo: il cannone spara da solo. Le modalità Singolo, Doppio, Mitra e Rosa si sbloccano a parte e salgono fino al Liv. {MAX_LEVEL}.</li>
+              <li><b>Mira.</b> Trascina sullo schermo: il cannone spara da solo. Le modalità Singolo, Doppio, Mitra e Rosa si sbloccano a parte e salgono fino al <span className="et-nowrap">Liv. {MAX_LEVEL}</span>.</li>
               <li><b>Spendi.</b> A fine ondata compri livelli, fino a {TURRET_MAX} torrette e testate per i missili. Ogni livello costa il {LEVEL_PCT}% in più del precedente.</li>
-              <li><b>Il boss.</b> Una freccia lo annuncia; finché non è entrato nello schermo non si può colpire. La nave tesoro dorata lascia una moneta: toccala prima che l'anello si svuoti.</li>
+              <li><b>Il boss.</b> Una freccia lo annuncia; finché non è entrato nello schermo non si può colpire. Se è fuori gittata di tutte le armi compare il comando Siluro (tasto T): lo spinge verso la zona di tiro. La nave tesoro dorata lascia una moneta: toccala prima che l'anello si svuoti.</li>
               <li><b>Bonus.</b> Scudo, riparazione e Gelo cadono dai nemici: col Gelo i nemici si fermano ma torrette e scudo restano attivi. La super della Luna, a anello pieno, spazza nemici e colpi (non il boss).</li>
             </ol>
             {resume ? (

@@ -33,11 +33,11 @@ export const BALANCE = {
     growth: 1.25,
     cannon: { base: 60, damage: 0.9, cooldown: 0.55, coneDeg: 14, range: 2.8 },
     missile: { base: 100, coneDeg: 4, sweepDeg: 10 },
-    mortar: { base: 110, damage: 3.0, cooldown: 2.0, coneDeg: 24, radius: 1.45, reach: 2.4 },
+    mortar: { base: 110, damage: 3.0, cooldown: 2.0, coneDeg: 24, radius: 1.45, reach: 2.5 },
   },
 
   /**
-   * Coni delle torrette (v27): sfumano fino a trasparente alla gittata reale dell'arma (cannone, mortaio o testata), compreso il bonus Portata.
+   * Coni delle torrette (v27): sfumano fino a trasparente alla gittata reale dell'arma (cannone, mortaio o testata), compreso il bonus Gittata.
    * Dalla v28 il cannone personale non ha più la linea di mira né altri indicatori di gittata: resta solo il mirino.
    * maxLen è solo un riferimento storico (la lunghezza non viene più tagliata: la sfumatura deve arrivare a 0 in fondo alla gittata).
    */
@@ -68,7 +68,7 @@ export const BALANCE = {
   },
 
   /**
-   * Siluro (v28): comando extra, visibile solo quando il boss è colpibile ma fuori portata di TUTTE le armi
+   * Siluro (v28): comando extra, visibile solo quando il boss è colpibile ma fuori gittata di TUTTE le armi
    * (cannone nella modalità in uso e ogni torretta, per distanza e cono). Segue il boss, fa pochissimo danno
    * e a ogni impatto accorcia l'orbita del boss di `pull` unità (il boss si avvicina alla zona di tiro, mai oltre
    * l'orbita lunare). Un solo siluro in volo e `cooldown` secondi tra un lancio e l'altro. Gratuito.
@@ -79,8 +79,8 @@ export const BALANCE = {
   turretUpgrades: {
     rate: { base: 70, perLevel: 0.09 },
     /**
-     * Portata (v28): moltiplica la gittata di cannone, mortaio e testate: × (1 + perLevel × livello).
-     * A Liv. 12 vale × 1,96: la gittata base di un'arma è circa il 25–35% del raggio visibile
+     * Gittata (v28, upgrade): moltiplica la gittata di cannone, mortaio e testate: × (1 + perLevel × livello).
+     * A Liv. 12 vale × 1,96: la gittata base di un'arma è almeno il 25% del raggio visibile anche sul telefono
      * (diagonale di mezzo schermo, circa 8,5 su desktop e 9,9 su telefono verticale al livello di zoom di partenza) e al massimo circa il 55–75%.
      */
     range: { base: 75, perLevel: 0.08 },
@@ -103,10 +103,10 @@ export const BALANCE = {
   missiles: {
     singolo: { cost: 0, cooldown: 1.35, damage: 2.1, radius: 0, range: 2.9 },
     rada: { cost: 120, cooldown: 1.9, damage: 1.1, radius: 2.0, slowFor: 3.4, range: 2.6 },
-    grappolo: { cost: 220, cooldown: 3.0, damage: 0.95, radius: 0.85, bomblets: 5, range: 2.1 },
+    grappolo: { cost: 220, cooldown: 3.0, damage: 0.95, radius: 0.85, bomblets: 5, range: 2.5 },
     /** Il colpo diretto fa damage, l'esplosione (40%) non colpisce di nuovo lo stesso nemico. */
     ricerca: { cost: 320, cooldown: 3.8, damage: 4.6, radius: 0.85, range: 3.2 },
-    termobarica: { cost: 450, cooldown: 6.2, damage: 14, radius: 3.4, range: 2.3 },
+    termobarica: { cost: 450, cooldown: 6.2, damage: 14, radius: 3.4, range: 2.5 },
   },
 
   /**

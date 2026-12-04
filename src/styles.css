@@ -1548,6 +1548,7 @@
 .et-def-bar { font-size: 0.75rem; }
 .et-zoom span { font-size: 0.6875rem; }
 .et-lvl { font-size: 0.75rem; }
+.et-nowrap { white-space: nowrap; }
 
 /* Pulsante Difendi la Terra: più in basso, non tocca la testata; 44 px anche quando è «Esci» */
 .et-def-toggle {
