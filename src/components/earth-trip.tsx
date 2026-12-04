@@ -1212,11 +1212,35 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
   const resume = state.resume;
   const tabs = state.tabs ?? [];
   const [tabKey, setTabKey] = useState("gun");
+  const tabHist = useRef<string[]>([]);
+  const [canBack, setCanBack] = useState(false);
   const tab = tabs.find((t) => t.key === tabKey) ?? tabs[0];
+  const goTab = (key: string, record = true) => {
+    if (!key || key === tabKey) return;
+    if (record) tabHist.current = [...tabHist.current, tabKey];
+    setTabKey(key);
+    setCanBack(record ? tabHist.current.length > 0 : tabHist.current.length > 0);
+  };
+  const goBack = () => {
+    const prev = tabHist.current.pop();
+    if (!prev) {
+      setCanBack(false);
+      return;
+    }
+    setTabKey(prev);
+    setCanBack(tabHist.current.length > 0);
+  };
   const guideRef = useRef<HTMLDivElement>(null);
   const shopRef = useRef<HTMLDivElement>(null);
   const pauseRef = useRef<HTMLDivElement>(null);
   const shopOpen = shop && !placing && !guide;
+  useEffect(() => {
+    if (!shopOpen) {
+      tabHist.current = [];
+      setTabKey("gun");
+      setCanBack(false);
+    }
+  }, [shopOpen]);
   useFocusTrap(guideRef, guide);
   useFocusTrap(shopRef, shopOpen, freezeShop ? () => buy("shop-close") : undefined);
   useFocusTrap(pauseRef, paused, () => buy("unpause"));
@@ -1258,7 +1282,7 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
     else if (e.key === "End") next = tabs.length - 1;
     if (next < 0) return;
     e.preventDefault();
-    setTabKey(tabs[next].key);
+    goTab(tabs[next].key);
     const el = document.getElementById(`et-shop-tab-${tabs[next].key}`);
     el?.focus();
   };
@@ -1527,8 +1551,8 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
         </div>
       ) : null}
       {shopOpen ? (
-        <div className="et-modal" role="dialog" aria-modal="true" aria-label={freezeShop ? "Shop del gelo" : "Shop fine ondata"}>
-          <div className="et-modal-card" ref={shopRef}>
+        <div className="et-modal et-shop" role="dialog" aria-modal="true" aria-label={freezeShop ? "Shop del gelo" : "Shop fine ondata"}>
+          <div className="et-modal-card et-shop-card" ref={shopRef}>
             <header>
               <div>
                 <h2>{freezeShop ? "Shop del gelo" : `Fine ondata ${state.wave}`}</h2>
@@ -1546,10 +1570,10 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
                   aria-controls="et-shop-panel"
                   tabIndex={t.key === tab?.key ? 0 : -1}
                   className={t.key === tab?.key ? "is-on" : ""}
-                  onClick={() => setTabKey(t.key)}
+                  onClick={() => goTab(t.key)}
                   onKeyDown={onTabKey}
                 >
-                  {t.title}
+                  <span className="et-shop-tab-label">{t.title}</span>
                   {t.ready ? (
                     <>
                       <i className="et-tab-dot" aria-hidden="true" />
@@ -1560,25 +1584,40 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
               ))}
             </div>
             <div className="et-modal-scroll" id="et-shop-panel" role="tabpanel" aria-labelledby={tab ? `et-shop-tab-${tab.key}` : undefined} tabIndex={0}>
-              {(tab?.groups ?? []).map((sec) => (
-                <section key={sec.key}>
-                  <p className="et-buy-sec">{sec.title}</p>
-                  {sec.note ? <p className="et-buy-note">{sec.note}</p> : null}
-                  <div className="et-buy-list">
-                    {sec.cards.map((card) => (
-                      <ShopCardView key={card.key} card={card} exp={exp} buy={buy} />
-                    ))}
-                  </div>
-                </section>
-              ))}
+              {tab?.key === "missile" && !(tab.groups ?? []).some((g) => g.cards.length) ? (
+                <div className="et-shop-empty">
+                  <p className="et-buy-sec">Testate</p>
+                  <p className="et-buy-note">Piazza un lancia-missili per scegliere le testate.</p>
+                  <button type="button" className="et-shop-link" onClick={() => goTab("tower")}>
+                    Vai alle Torrette
+                  </button>
+                </div>
+              ) : (
+                (tab?.groups ?? []).map((sec) => (
+                  <section key={sec.key}>
+                    <p className="et-buy-sec">{sec.title}</p>
+                    {sec.note ? <p className="et-buy-note">{sec.note}</p> : null}
+                    <div className="et-buy-list">
+                      {sec.cards.map((card) => (
+                        <ShopCardView key={card.key} card={card} exp={exp} buy={buy} />
+                      ))}
+                    </div>
+                  </section>
+                ))
+              )}
             </div>
-            <button
-              type="button"
-              className="et-modal-go"
-              onClick={() => buy(freezeShop ? "shop-close" : "shop-next")}
-            >
-              {freezeShop ? "Torna al gelo" : "Continua"}
-            </button>
+            <div className="et-shop-foot">
+              <button type="button" className="et-modal-alt et-shop-back" disabled={!canBack} onClick={goBack}>
+                Indietro
+              </button>
+              <button
+                type="button"
+                className="et-modal-go"
+                onClick={() => buy(freezeShop ? "shop-close" : "shop-next")}
+              >
+                {freezeShop ? "Torna al gelo" : "Continua"}
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

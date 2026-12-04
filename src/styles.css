@@ -2023,3 +2023,171 @@
   .et-grid2 { padding-bottom: 1rem; }
   .et-slider { margin-top: 0.75rem; padding-top: 0.65rem; }
 }
+
+
+/* v29: shop Fine ondata a misura fissa, schede ferme, Indietro sempre visibile */
+.et-modal.et-shop {
+  align-items: center;
+  justify-content: center;
+}
+.et-shop-card {
+  margin: 0;
+  width: min(28rem, 100%);
+  height: min(40rem, calc(100dvh - 1.4rem));
+  max-height: calc(100dvh - 1.4rem);
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  overflow: hidden;
+  font-family: var(--font-sans);
+}
+.et-shop-card header,
+.et-shop-card .et-shop-tabs,
+.et-shop-card .et-shop-foot {
+  flex: none;
+}
+.et-shop-card h2 {
+  font-family: var(--font-sans);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.et-shop-card .et-wallet b {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.et-shop-card .et-shop-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: unset;
+  grid-auto-columns: unset;
+  align-items: stretch;
+  gap: 0.2rem;
+  padding: 0.28rem;
+  overflow: hidden;
+  width: 100%;
+  box-sizing: border-box;
+}
+.et-shop-card .et-shop-tabs button {
+  min-width: 0;
+  margin: 0;
+  padding: 0 0.2rem;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+.et-shop-card .et-shop-tabs button.is-on {
+  background: color-mix(in srgb, #9dffe8 16%, transparent);
+  color: #9dffe8;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #9dffe8 28%, transparent);
+}
+.et-shop-tab-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 0.55rem;
+}
+.et-shop-card .et-tab-dot {
+  top: 0.32rem;
+  right: 0.28rem;
+  width: 0.32rem;
+  height: 0.32rem;
+}
+.et-shop-card .et-modal-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 0.45rem;
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  padding-bottom: 1.25rem;
+}
+.et-shop-card .et-buy-sec {
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+.et-shop-card .et-buy-note,
+.et-shop-card .et-buy small {
+  font-family: var(--font-sans);
+}
+.et-shop-card .et-buy {
+  grid-template-columns: 2.1rem minmax(0, 1fr) 8rem;
+  column-gap: 0.55rem;
+  align-items: center;
+}
+.et-shop-card .et-buy-acts {
+  width: 8rem;
+  justify-items: stretch;
+}
+.et-shop-card .et-buy-acts button {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.et-shop-card .et-lvl,
+.et-shop-card .et-need {
+  font-family: var(--font-mono);
+}
+.et-shop-foot {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  z-index: 1;
+  margin: 0 -0.15rem;
+  padding-top: 0.2rem;
+  background: #0b1018;
+}
+.et-shop-foot .et-modal-alt,
+.et-shop-foot .et-modal-go {
+  width: 100%;
+  margin: 0;
+  font-family: var(--font-sans);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+.et-shop-back:disabled {
+  opacity: 1;
+  color: #8ea0b5;
+  border-color: #243041;
+}
+.et-shop-empty {
+  display: grid;
+  gap: 0.55rem;
+  justify-items: start;
+  align-content: start;
+}
+.et-shop-link {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--color-accent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  color: #9dffe8;
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+@media (max-width: 30rem) {
+  .et-shop-card .et-shop-tabs button { font-size: 0.68rem; letter-spacing: 0; }
+  .et-shop-tab-label { padding: 0 0.15rem; }
+  .et-shop-card .et-buy { grid-template-columns: 1.8rem minmax(0, 1fr) 7.4rem; }
+  .et-shop-card .et-buy-acts { width: 7.4rem; }
+}
+@media (max-height: 30rem) {
+  .et-shop-card { height: 100%; }
+  .et-shop-card .et-shop-tabs button { min-height: 2.4rem; }
+}
