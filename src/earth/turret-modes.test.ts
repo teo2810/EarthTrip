@@ -90,16 +90,89 @@ describe("modalità delle torrette: bilanciamento", () => {
     assert.ok(r.spacing * (r.shots - 1) < BALANCE.turrets.cannon.cooldown * r.cooldown);
   });
 
-  it("la linea di mira ha opacità valide e una larghezza sensata", () => {
+  it("i coni hanno opacità valide", () => {
     const a = BALANCE.aim;
-    for (const v of [a.coneAlpha, a.ghostAlpha, a.mortarAlpha, a.lineAlpha]) assert.ok(v > 0 && v <= 1);
-    assert.ok(a.lineWidth > 0 && a.lineWidth < 0.2);
+    for (const v of [a.coneAlpha, a.ghostAlpha, a.mortarAlpha]) assert.ok(v > 0 && v <= 1);
   });
 
-  it("le gittate usate dalle linee esistono per ogni arma", () => {
+  it("v28: il cannone personale non ha più linea di mira (nessuna costante di linea in BALANCE.aim)", () => {
+    assert.ok(!("lineAlpha" in BALANCE.aim) && !("lineWidth" in BALANCE.aim));
+  });
+
+  it("le gittate usate dai coni esistono per ogni arma", () => {
     assert.ok(BALANCE.turrets.cannon.range > 0 && BALANCE.turrets.mortar.reach > 0);
     for (const m of Object.values(BALANCE.missiles)) assert.ok(m.range > 0);
     for (const g of Object.values(BALANCE.gun)) assert.ok(g.range > 0);
+  });
+});
+
+describe("gittata delle torrette (v28)", () => {
+  /** Raggio visibile di riferimento: diagonale di mezzo schermo allo zoom di partenza (desktop 16:9 ≈ 8,5; telefono verticale ≈ 9,9). */
+  const VIEW_DESKTOP = 8.5;
+  const VIEW_PHONE = 9.9;
+  const R = BALANCE.turretUpgrades.range;
+  const mult = (level: number) => 1 + R.perLevel * level;
+  const bases: [string, number][] = [
+    ["cannone", BALANCE.turrets.cannon.range],
+    ["mortaio", BALANCE.turrets.mortar.reach],
+    ...Object.entries(BALANCE.missiles).map(([id, m]) => [`testata ${id}`, m.range] as [string, number]),
+  ];
+
+  it("a livello base ogni arma copre una parte chiara ma limitata dello schermo (20–42% del raggio visibile)", () => {
+    for (const [name, r] of bases) {
+      assert.ok(r / VIEW_DESKTOP >= 0.2 && r / VIEW_DESKTOP <= 0.42, `${name}: ${r}`);
+      assert.ok(r / VIEW_PHONE >= 0.18 && r / VIEW_PHONE <= 0.42, `${name} telefono: ${r}`);
+    }
+  });
+
+  it("cannone, mortaio e testata base stanno al 25–35% del raggio visibile su desktop", () => {
+    for (const r of [BALANCE.turrets.cannon.range, BALANCE.turrets.mortar.reach, BALANCE.missiles.singolo.range]) {
+      assert.ok(r / VIEW_DESKTOP >= 0.25 && r / VIEW_DESKTOP <= 0.35, String(r));
+    }
+  });
+
+  it("la Portata cresce a ogni livello e al massimo non copre tutto lo schermo", () => {
+    for (let l = 1; l <= BALANCE.maxLevel; l += 1) assert.ok(mult(l) > mult(l - 1));
+    assert.ok(Math.abs(mult(BALANCE.maxLevel) - 1.96) < 1e-9);
+    for (const [name, r] of bases) {
+      const max = r * mult(BALANCE.maxLevel);
+      assert.ok(max / VIEW_DESKTOP <= 0.75, `${name} max ${max}`);
+      assert.ok(max > r * 1.8, `${name}: il massimo deve contare`);
+    }
+    for (const r of [BALANCE.turrets.cannon.range, BALANCE.turrets.mortar.reach]) {
+      const f = (r * mult(BALANCE.maxLevel)) / VIEW_DESKTOP;
+      assert.ok(f >= 0.55 && f <= 0.7, String(f));
+    }
+  });
+
+  it("il mortaio resta coerente: il minimo di caduta (0,6) sta sotto la gittata base, e la gittata base non supera quella del cannone", () => {
+    assert.ok(0.6 < BALANCE.turrets.mortar.reach);
+    assert.ok(BALANCE.turrets.mortar.reach <= BALANCE.turrets.cannon.range);
+  });
+
+  it("la Portata costa come gli altri upgrade a livelli", () => {
+    const U = BALANCE.turretUpgrades;
+    assert.ok(R.base >= U.rate.base * 0.8 && R.base <= U.calibre.base * 1.2);
+  });
+});
+
+describe("siluro contro il boss fuori portata (v28)", () => {
+  const T = BALANCE.torpedo;
+  it("valori sensati: poco danno, ricarica che impedisce gli abusi, spinta positiva", () => {
+    assert.ok(T.damage > 0 && T.damage < BALANCE.gun.singolo.damage * 0.5);
+    assert.ok(T.cooldown >= 4 && T.pull > 0 && T.speed > 0 && T.life * T.speed >= 20);
+  });
+
+  it("pochi lanci bastano anche sul caso peggiore (telefono in orizzontale, zoom largo, cannone Rosa)", () => {
+    const worstOrbit = 19; // semi-lato lungo visibile al massimo zoom a 844×390, meno margini del boss
+    const rosaReach = 1.1 + 0.28 + BALANCE.gun.rosa.range;
+    const launches = Math.ceil((worstOrbit - rosaReach) / T.pull);
+    assert.ok(launches <= 5, String(launches));
+    assert.ok(launches * T.cooldown <= 35);
+  });
+
+  it("il siluro non porta il boss dentro l'orbita lunare (la quota minima resta nel codice del boss)", () => {
+    assert.ok(T.pull < 6);
   });
 });
 

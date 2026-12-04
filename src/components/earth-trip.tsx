@@ -87,6 +87,22 @@ export function EarthTrip() {
     return () => cancelAnimationFrame(idFocus);
   }, [defenseActive, defenseState.guide, defenseState.shop, defenseState.paused, defenseState.turretPanel]);
 
+  // T lancia il siluro (solo se il boss è fuori portata: il comando è nell'HUD solo allora).
+  useEffect(() => {
+    if (!defenseActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "t" && e.key !== "T") || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      const st = apiRef.current?.getDefenseState?.();
+      if (!st?.torpedo?.ready || st.shop || st.guide || st.placing) return;
+      e.preventDefault();
+      apiRef.current?.buyDefenseUpgrade("torpedo");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [defenseActive]);
+
   // Invio conferma solo una posizione già fissata e valida; non deve mai attivare Esci.
   useEffect(() => {
     if (!defenseActive) return;
@@ -861,6 +877,23 @@ function IconCalibre() {
     </svg>
   );
 }
+function IconRange() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="2" fill="currentColor" />
+      <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="2.6 2.2" />
+      <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="2.6 2.2" opacity="0.6" />
+    </svg>
+  );
+}
+function IconTorpedo() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 12h12l4-3v6l-4-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+      <path d="M5 8.5 8 12 5 15.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 function IconPause() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -954,6 +987,7 @@ const OFFER_ICON: Record<string, () => ReactNode> = {
   "arm-missile": IconRocket,
   "arm-mortar": IconBomb,
   "up-rate": IconRate,
+  "up-range": IconRange,
   "up-cal": IconCalibre,
   "wh-singolo": IconRocket,
   "wh-rada": IconFreeze,
@@ -970,9 +1004,10 @@ const OFFER_COPY: Record<string, string> = {
   "gun-mitra": "Pioggia di colpi piccoli, un po' imprecisi.",
   "gun-rosa": "Ventaglio a corto raggio, come un colpo a pompa.",
   "arm-cannon": "Spara in avanti nel suo cono e non ruota.",
-  "arm-missile": "Lunga gittata. Spara la testata scelta nella scheda Missili.",
+  "arm-missile": "Gittata più lunga delle altre. Spara la testata scelta nella scheda Missili.",
   "arm-mortar": "Bomba ad area sui nemici vicini, lenta.",
   "up-rate": "Tutte le torrette sparano più spesso.",
+  "up-range": "Tutte le torrette tirano più lontano.",
   "up-cal": "Tutte le torrette fanno più danno.",
   "wh-singolo": "Razzo dritto, un solo bersaglio.",
   "wh-rada": "Poco danno, ma rallenta tutto nella zona.",
@@ -1028,6 +1063,8 @@ type HudState = {
   guide?: boolean;
   resume?: { wave: number; exp: number } | null;
   bossHint?: { angle: number; warn?: boolean; tele?: boolean } | null;
+  /** v28: siluro, visibile solo con il boss fuori portata di tutte le armi. */
+  torpedo?: { available: boolean; ready: boolean; cd: number; cdMax: number; flying: number } | null;
   placing?: string | null;
   placeMsg?: string;
   placeLocked?: boolean;
@@ -1283,15 +1320,32 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
             <i style={{ width: `${Math.max(0, Math.min(100, ((state.bossHp ?? 0) / bossMax) * 100))}%` }} />
           </span>
         ) : null}
-        {ownedGuns.length > 1 && !shop && !guide ? (
-          <div className="et-gun-switch" role="group" aria-label="Colpo del cannone">
-            {ownedGuns.map((g) => (
-              <button key={g.id} type="button" className={g.selected ? "is-on" : ""} onClick={() => buy(g.id)}>
-                {gunShort[g.id] ?? g.name}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <div className="et-def-acts">
+          {ownedGuns.length > 1 && !shop && !guide ? (
+            <div className="et-gun-switch" role="group" aria-label="Colpo del cannone">
+              {ownedGuns.map((g) => (
+                <button key={g.id} type="button" className={g.selected ? "is-on" : ""} onClick={() => buy(g.id)}>
+                  {gunShort[g.id] ?? g.name}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {state.torpedo?.available && !shop && !guide && !placing ? (
+            <button
+              type="button"
+              className={state.torpedo.ready ? "et-torpedo is-ready" : "et-torpedo"}
+              disabled={!state.torpedo.ready}
+              aria-keyshortcuts="T"
+              aria-label={state.torpedo.ready ? "Lancia il siluro: spinge il boss verso la zona di tiro (tasto T)" : state.torpedo.flying ? "Siluro in volo" : `Siluro in ricarica, ${Math.ceil(state.torpedo.cd)} secondi`}
+              title="Il boss è fuori portata: il siluro lo spinge verso la zona di tiro (T)"
+              onClick={() => buy("torpedo")}
+            >
+              <IconTorpedo />
+              <span>{state.torpedo.ready ? "Siluro · boss fuori portata" : state.torpedo.flying ? "Siluro in volo…" : `Siluro ${Math.ceil(state.torpedo.cd)} s`}</span>
+              <kbd aria-hidden="true">T</kbd>
+            </button>
+          ) : null}
+        </div>
       </div>
       {hint && !shop && !guide && !placing ? (
         <div
