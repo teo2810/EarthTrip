@@ -616,14 +616,14 @@ export function createDefenseMode(hooks: DefenseHooks) {
     return 1 + BALANCE.turretUpgrades.calibre.perLevel * state.turretCalibre;
   }
 
-  /** Gittata di un colpo della torretta, dal punto in cui parte (RIM + 0,28), con l'upgrade Portata. */
+  /** Gittata di un colpo della torretta, dal punto in cui parte (RIM + 0,28), con l'upgrade Gittata. */
   function turretReach(kind: TurretKind) {
     const c = BALANCE.turrets;
     const r = kind === "cannon" ? c.cannon.range : kind === "mortar" ? c.mortar.reach : BALANCE.missiles[state.missile].range;
     return r * rangeMult();
   }
 
-  /** Moltiplicatore di gittata dell'upgrade Portata (v28). */
+  /** Moltiplicatore di gittata dell'upgrade Gittata (v28). */
   function rangeMult() {
     return 1 + BALANCE.turretUpgrades.range.perLevel * state.turretRange;
   }
@@ -829,7 +829,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const tc = BALANCE.turrets;
     const towerCopy: Record<TurretKind, string> = {
       cannon: `Spara in avanti, cono ±${tc.cannon.coneDeg}°, e non ruota.`,
-      missile: `Gittata più lunga delle altre, cono ±${tc.missile.coneDeg}° che oscilla di ±${tc.missile.sweepDeg}°. Spara la testata scelta nella scheda Missili.`,
+      missile: `Spara la testata scelta nella scheda Missili (la gittata dipende dalla testata), cono ±${tc.missile.coneDeg}° che oscilla di ±${tc.missile.sweepDeg}°.`,
       mortar: `Bomba ad area sui nemici vicini (gittata ${fmt(turretReach("mortar"))}), lenta.`,
     };
     const towers: ShopCard[] = kinds.map((kind) => {
@@ -857,8 +857,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
         side: upAction("up-rate", tu.rate.base, state.turretRate),
       },
       {
-        key: "up-range", name: "Portata", icon: "up-range", copy: "",
-        stat: `Gittata torrette +${Math.round(tu.range.perLevel * state.turretRange * 100)}%`,
+        key: "up-range", name: "Gittata", icon: "up-range", copy: "",
+        stat: `Tutte le torrette +${Math.round(tu.range.perLevel * state.turretRange * 100)}%`,
         level: state.turretRange, max: BALANCE.maxLevel, selected: false, main: null,
         side: upAction("up-range", tu.range.base, state.turretRange),
       },
@@ -2596,7 +2596,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const facing = t.kind === "missile" ? missileFacing(t.angle) : t.angle;
     const cfg = BALANCE.turrets;
     const from = new THREE.Vector3(Math.cos(t.angle) * RIM, Math.sin(t.angle) * RIM, 0);
-    // v28: solo i bersagli dentro la gittata reale (punto di partenza del colpo + gittata con Portata).
+    // v28: solo i bersagli dentro la gittata reale (punto di partenza del colpo + gittata con l'upgrade Gittata).
     const aim = coneAim(facing, turretCone(t.kind), RIM + 0.28 + turretReach(t.kind), from, t.target);
     if (aim == null) return false;
     const cal = turretDamage();
@@ -3814,7 +3814,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       if (turrets.length >= BALANCE.turrets.max) return false;
       if (state.exp < turretCost(kind)) return false;
       place = { kind, angle: aimAngle, locked: false };
-      const cone = kind === "cannon" ? `Cono ±${BALANCE.turrets.cannon.coneDeg}°, non ruota` : kind === "missile" ? `±${BALANCE.turrets.missile.coneDeg}° che oscilla su ±${BALANCE.turrets.missile.sweepDeg}°` : `Cono ±${BALANCE.turrets.mortar.coneDeg}°, gittata corta`;
+      const cone = kind === "cannon" ? `Cono ±${BALANCE.turrets.cannon.coneDeg}°, non ruota` : kind === "missile" ? `±${BALANCE.turrets.missile.coneDeg}° che oscilla su ±${BALANCE.turrets.missile.sweepDeg}°` : `Cono ±${BALANCE.turrets.mortar.coneDeg}°, gittata ${fmt(turretReach("mortar"))}`;
       placeCone = cone;
       placeMsg = tooClose(aimAngle) ? "Troppo vicina" : cone;
       syncGhost();
