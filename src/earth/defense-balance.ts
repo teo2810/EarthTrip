@@ -13,7 +13,7 @@ export const BALANCE = {
   /** Livello massimo di ogni upgrade a livelli. */
   maxLevel: 12,
 
-  /** Cannone personale: ogni modalità si sblocca a parte e sale da Liv. 1 a maxLevel. Numeri v20 da Math_Calc. */
+  /** Cannone personale: ogni modalità si sblocca a parte e sale da Liv. 1 a maxLevel. Numeri v20 da Math_Calc. Dalla v28 niente linea né indicatore di gittata, solo il mirino. */
   gun: {
     /** Proiettile grosso e lento a ricaricare. Dalla v22 non perfora: si ferma sul primo nemico (prima pierce 2). */
     singolo: { base: 55, damage: 1.45, cooldown: 0.42, pellets: 1, damagePerLevel: 0.14, ratePerLevel: 0.03, speed: 7.2, size: 0.058, color: 0x7dfff0, pierce: 1, range: 18, spreadDeg: 0 },
@@ -31,23 +31,22 @@ export const BALANCE = {
   turrets: {
     max: 10,
     growth: 1.25,
-    cannon: { base: 60, damage: 0.9, cooldown: 0.55, coneDeg: 14, range: 16 },
+    cannon: { base: 60, damage: 0.9, cooldown: 0.55, coneDeg: 14, range: 2.8 },
     missile: { base: 100, coneDeg: 4, sweepDeg: 10 },
-    mortar: { base: 110, damage: 3.0, cooldown: 2.0, coneDeg: 24, radius: 1.45, reach: 5.8 },
+    mortar: { base: 110, damage: 3.0, cooldown: 2.0, coneDeg: 24, radius: 1.45, reach: 2.4 },
   },
 
   /**
-   * Linea di mira e coni (v27): sfumano fino a trasparente alla gittata reale dell'arma (cannone, torretta o testata).
+   * Coni delle torrette (v27): sfumano fino a trasparente alla gittata reale dell'arma (cannone, mortaio o testata), compreso il bonus Portata.
+   * Dalla v28 il cannone personale non ha più la linea di mira né altri indicatori di gittata: resta solo il mirino.
    * maxLen è solo un riferimento storico (la lunghezza non viene più tagliata: la sfumatura deve arrivare a 0 in fondo alla gittata).
    */
   aim: {
     maxLen: 12,
-    /** Opacità all'inizio del cono / della linea (la torretta, la torretta da piazzare, il mortaio, la linea del cannone). */
+    /** Opacità all'inizio del cono / della linea (la torretta, la torretta da piazzare, il mortaio). */
     coneAlpha: 0.4,
     ghostAlpha: 0.7,
     mortarAlpha: 0.26,
-    lineAlpha: 0.7,
-    lineWidth: 0.034,
     /** Anello tratteggiato di gittata intorno alla torretta da piazzare: trattini, spessore (unità), opacità libera / fissata. */
     ring: { dashes: 72, width: 0.03, alpha: 0.4, alphaLocked: 0.75 },
   },
@@ -68,9 +67,23 @@ export const BALANCE = {
     esplosiva: { cost: 150, damage: 0.85, cooldown: 1.0, splash: 0.6, splashFrac: 0.55, blastMult: 1.35, color: 0xff7a3a, kinds: ["cannon", "mortar", "missile"] },
   },
 
+  /**
+   * Siluro (v28): comando extra, visibile solo quando il boss è colpibile ma fuori portata di TUTTE le armi
+   * (cannone nella modalità in uso e ogni torretta, per distanza e cono). Segue il boss, fa pochissimo danno
+   * e a ogni impatto accorcia l'orbita del boss di `pull` unità (il boss si avvicina alla zona di tiro, mai oltre
+   * l'orbita lunare). Un solo siluro in volo e `cooldown` secondi tra un lancio e l'altro. Gratuito.
+   */
+  torpedo: { cooldown: 6, speed: 3.6, damage: 0.2, pull: 3, life: 10, size: 0.07, color: 0x7dfff0 },
+
   /** Upgrade globali, valgono per tutte le torrette. */
   turretUpgrades: {
     rate: { base: 70, perLevel: 0.09 },
+    /**
+     * Portata (v28): moltiplica la gittata di cannone, mortaio e testate: × (1 + perLevel × livello).
+     * A Liv. 12 vale × 1,96: la gittata base di un'arma è circa il 25–35% del raggio visibile
+     * (diagonale di mezzo schermo, circa 8,5 su desktop e 9,9 su telefono verticale al livello di zoom di partenza) e al massimo circa il 55–75%.
+     */
+    range: { base: 75, perLevel: 0.08 },
     calibre: {
       base: 80,
       perLevel: 0.18,
@@ -88,12 +101,12 @@ export const BALANCE = {
    * La testata Singolo è gratuita, le altre si sbloccano una volta per partita.
    */
   missiles: {
-    singolo: { cost: 0, cooldown: 1.35, damage: 2.1, radius: 0, range: 16 },
-    rada: { cost: 120, cooldown: 1.9, damage: 1.1, radius: 2.0, slowFor: 3.4, range: 14 },
-    grappolo: { cost: 220, cooldown: 3.0, damage: 0.95, radius: 0.85, bomblets: 5, range: 4.35 },
+    singolo: { cost: 0, cooldown: 1.35, damage: 2.1, radius: 0, range: 2.9 },
+    rada: { cost: 120, cooldown: 1.9, damage: 1.1, radius: 2.0, slowFor: 3.4, range: 2.6 },
+    grappolo: { cost: 220, cooldown: 3.0, damage: 0.95, radius: 0.85, bomblets: 5, range: 2.1 },
     /** Il colpo diretto fa damage, l'esplosione (40%) non colpisce di nuovo lo stesso nemico. */
-    ricerca: { cost: 320, cooldown: 3.8, damage: 4.6, radius: 0.85, range: 22 },
-    termobarica: { cost: 450, cooldown: 6.2, damage: 14, radius: 3.4, range: 7.5 },
+    ricerca: { cost: 320, cooldown: 3.8, damage: 4.6, radius: 0.85, range: 3.2 },
+    termobarica: { cost: 450, cooldown: 6.2, damage: 14, radius: 3.4, range: 2.3 },
   },
 
   /**

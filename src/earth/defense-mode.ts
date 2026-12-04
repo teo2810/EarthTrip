@@ -36,6 +36,7 @@ export type DefenseState = {
   gunLevels: Record<MainGun, number>;
   turretRate: number;
   turretCalibre: number;
+  turretRange: number;
   missileReload: number;
   missileRadius: number;
   cleared: number;
@@ -67,6 +68,7 @@ type RunSave = {
   turrets: { kind: TurretKind; angle: number; mode?: TurretModeId | null; target?: TargetId }[];
   turretRate: number;
   turretCalibre: number;
+  turretRange: number;
   missile: MissileId;
   ownedMissiles: Record<MissileId, boolean>;
   missileReload: number;
@@ -136,6 +138,8 @@ type BossRT = {
   /** Freccia dello scatto (figlia del rig) mostrata solo durante l'avviso. */
   arrow: THREE.Mesh | null;
   last: { kind: "crit" | "hull" | "armor" | "ricochet"; dmg: number; base: number } | null;
+  /** v28: quanto il siluro ha accorciato l'orbita del boss (unità di scena). Sposta il boss verso la zona di tiro. */
+  pull: number;
   /** Test: boss fermo, scudi fermi, ciclo e attacchi in pausa. */
   hold: boolean;
 };
@@ -210,13 +214,12 @@ function dashedRingGeo(r: number, w: number, dashes: number) {
 }
 
 /*
- * v27: coni e linea di mira con sfumatura fino a trasparente (aT = 0 all'inizio, 1 alla gittata reale).
+ * v27: coni con sfumatura fino a trasparente (aT = 0 all'inizio, 1 alla gittata reale).
  * La geometria ha lunghezza 1 e si scala alla gittata: la sfumatura finisce sempre dove finisce l'arma.
  */
 const FADE_VERT = `attribute float aT; varying float vT; void main() { vT = aT; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const FADE_FRAG = `\nuniform vec3 uColor; uniform float uAlpha; varying float vT; void main() { float a = uAlpha * (1.0 - clamp(vT, 0.0, 1.0)); gl_FragColor = vec4(uColor, a);\n#include <colorspace_fragment>\n}`;
 const fadeCones = new Map<number, THREE.BufferGeometry>();
-let fadeLineGeo: THREE.BufferGeometry | null = null;
 function fadeGeo(pos: number[], aT: number[], index: number[]) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
@@ -232,10 +235,6 @@ function fadeConeGeo(half: number) {
     fadeCones.set(half, g);
   }
   return g;
-}
-function fadeLine() {
-  if (!fadeLineGeo) fadeLineGeo = fadeGeo([0, -0.5, 0, 1, -0.5, 0, 1, 0.5, 0, 0, 0.5, 0], [0, 1, 1, 0], [0, 1, 2, 0, 2, 3]);
-  return fadeLineGeo;
 }
 function makeFade(geo: THREE.BufferGeometry, color: number, alpha: number) {
   const mesh = new THREE.Mesh(
@@ -325,6 +324,7 @@ function migrateRun(raw: unknown): RunSave | null {
     turrets,
     turretRate: lvl(r.turretRate),
     turretCalibre: lvl(r.turretCalibre),
+    turretRange: lvl(r.turretRange),
     missile: ownedMissiles[ms] ? ms : "singolo",
     ownedMissiles,
     missileReload: lvl(r.missileReload),
@@ -404,6 +404,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     gunLevels: startGuns(),
     turretRate: 0,
     turretCalibre: 0,
+    turretRange: 0,
     missileReload: 0,
     missileRadius: 0,
     cleared: 0,
@@ -468,6 +469,10 @@ export function createDefenseMode(hooks: DefenseHooks) {
   let aimAngle = Math.PI / 2;
   let spawnTimer = 0;
   let fireCooldown = 0;
+  /** v28: ricarica del siluro e siluri in volo. */
+  let torpedoCd = 0;
+  type Torpedo = { mesh: THREE.Mesh; target: number; life: number; trail: number };
+  const torpedoes: Torpedo[] = [];
   let bossWarn = 0;
   let bossWarnAngle = 0;
   let treasureAt = -1;
@@ -581,6 +586,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     state.ownedMissiles = noMissiles();
     state.turretRate = 0;
     state.turretCalibre = 0;
+    state.turretRange = 0;
     state.missileReload = 0;
     state.missileRadius = 0;
     state.shop = false;
@@ -608,6 +614,18 @@ export function createDefenseMode(hooks: DefenseHooks) {
 
   function turretDamage() {
     return 1 + BALANCE.turretUpgrades.calibre.perLevel * state.turretCalibre;
+  }
+
+  /** Gittata di un colpo della torretta, dal punto in cui parte (RIM + 0,28), con l'upgrade Portata. */
+  function turretReach(kind: TurretKind) {
+    const c = BALANCE.turrets;
+    const r = kind === "cannon" ? c.cannon.range : kind === "mortar" ? c.mortar.reach : BALANCE.missiles[state.missile].range;
+    return r * rangeMult();
+  }
+
+  /** Moltiplicatore di gittata dell'upgrade Portata (v28). */
+  function rangeMult() {
+    return 1 + BALANCE.turretUpgrades.range.perLevel * state.turretRange;
   }
 
   function turretRate() {
@@ -679,6 +697,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       turrets: turrets.map((t) => ({ kind: t.kind, angle: t.angle, mode: t.mode, target: t.target })),
       turretRate: state.turretRate,
       turretCalibre: state.turretCalibre,
+      turretRange: state.turretRange,
       missile: state.missile,
       ownedMissiles: { ...state.ownedMissiles },
       missileReload: state.missileReload,
@@ -707,6 +726,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     state.mainGun = run.mainGun;
     state.turretRate = run.turretRate;
     state.turretCalibre = run.turretCalibre;
+    state.turretRange = run.turretRange;
     state.ownedMissiles = { ...run.ownedMissiles };
     state.missile = run.missile;
     state.missileReload = run.missileReload;
@@ -809,8 +829,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const tc = BALANCE.turrets;
     const towerCopy: Record<TurretKind, string> = {
       cannon: `Spara in avanti, cono ±${tc.cannon.coneDeg}°, e non ruota.`,
-      missile: `Lunga gittata, cono ±${tc.missile.coneDeg}° che oscilla di ±${tc.missile.sweepDeg}°. Spara la testata scelta nella scheda Missili.`,
-      mortar: `Bomba ad area sui nemici vicini (gittata ${fmt(tc.mortar.reach)}), lenta.`,
+      missile: `Gittata più lunga delle altre, cono ±${tc.missile.coneDeg}° che oscilla di ±${tc.missile.sweepDeg}°. Spara la testata scelta nella scheda Missili.`,
+      mortar: `Bomba ad area sui nemici vicini (gittata ${fmt(turretReach("mortar"))}), lenta.`,
     };
     const towers: ShopCard[] = kinds.map((kind) => {
       const cost = turretCost(kind);
@@ -835,6 +855,12 @@ export function createDefenseMode(hooks: DefenseHooks) {
         stat: `Ricarica torrette −${Math.round((1 - turretRate()) * 100)}%`,
         level: state.turretRate, max: BALANCE.maxLevel, selected: false, main: null,
         side: upAction("up-rate", tu.rate.base, state.turretRate),
+      },
+      {
+        key: "up-range", name: "Portata", icon: "up-range", copy: "",
+        stat: `Gittata torrette +${Math.round(tu.range.perLevel * state.turretRange * 100)}%`,
+        level: state.turretRange, max: BALANCE.maxLevel, selected: false, main: null,
+        side: upAction("up-range", tu.range.base, state.turretRange),
       },
       {
         key: "up-cal", name: "Calibro", icon: "up-cal", copy: "",
@@ -1041,6 +1067,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       placeCost: place ? turretCost(place.kind) : 0,
       placeAnchor: placeAnchor(),
       bossHint,
+      torpedo: torpedoState(),
       earthMax: maxHP(),
       bossAlert: bossAlert(),
       laserFlash: laserFlashT > 0 ? Math.min(1, laserFlashT / BALANCE.boss.laser.hitFlash) : 0,
@@ -1079,12 +1106,6 @@ export function createDefenseMode(hooks: DefenseHooks) {
     );
     barrel.position.x = 0.22;
     g.add(base, barrel);
-    if (primary) {
-      const line = makeFade(fadeLine(), 0x7dfff0, BALANCE.aim.lineAlpha);
-      line.position.x = 0.28;
-      g.userData.line = line;
-      g.add(line);
-    }
     hooks.getScene().add(g);
     return g;
   }
@@ -1207,9 +1228,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
 
   /** Gittata reale di una torretta dal suo punto di partenza (la punta del cono parte a 0,22 dal bordo, il colpo a 0,28). */
   function turretRange(kind: TurretKind) {
-    const c = BALANCE.turrets;
-    const r = kind === "cannon" ? c.cannon.range : kind === "mortar" ? c.mortar.reach : BALANCE.missiles[state.missile].range;
-    return r + 0.06;
+    return turretReach(kind) + 0.06;
   }
 
 
@@ -1337,13 +1356,6 @@ export function createDefenseMode(hooks: DefenseHooks) {
     gun.position.set(Math.cos(aim) * RIM, Math.sin(aim) * RIM, 0.04);
     gun.rotation.set(0, 0, aim);
     gun.visible = show && !state.over;
-    // v27: linea di mira del cannone, sfumata fino alla gittata della modalità in uso.
-    const line = gun.userData.line as THREE.Mesh | undefined;
-    if (line) {
-      const g = BALANCE.gun[state.mainGun];
-      line.scale.set(aimLen(g.range), BALANCE.aim.lineWidth, 1);
-      setFadeColor(line, g.color);
-    }
     for (const t of turrets) placeTurret(t);
     syncGhost();
     syncSelRing();
@@ -1581,7 +1593,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const bt: BossRT = {
       kind, phase: 1, rig, shields, core, weakT: 0, exposed: false, warned: false,
       attackT: BB.attackEvery * 0.5, nextAtk: Math.random() < 0.5 ? "laser" : "rain", swing: 0, flash: 0,
-      goalR: 0, rVel: 0, hopT: 0, cs: "slow", cT: BB.anomalo.coreSlowTime, arrow: null, last: null, hold: false,
+      goalR: 0, rVel: 0, hopT: 0, cs: "slow", cT: BB.anomalo.coreSlowTime, arrow: null, last: null, pull: 0, hold: false,
     };
     const base = BB.hpBase + state.wave * BB.hpPerWave;
     const hp = kind === "madre" ? base : BB.anomalo.armorHitsBase + state.wave * BB.anomalo.armorHitsPerWave;
@@ -2081,8 +2093,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const v = viewHalf();
     if (b.kind === "madre") {
       const low = MOON_ORBIT + visualRadius(e) + 0.35;
-      const ax = Math.max(low, v.w - visualRadius(e) - 0.25);
-      const ay = Math.max(low, v.h - visualRadius(e) - 0.25);
+      const ax = Math.max(low, v.w - visualRadius(e) - 0.25 - b.pull);
+      const ay = Math.max(low, v.h - visualRadius(e) - 0.25 - b.pull);
       const t = Math.atan2(pos.y / ay, pos.x / ax) + (e.strafe * BALANCE.boss.madre.orbitSpeed * dt * 2) / (ax + ay);
       tmpA.set(Math.cos(t) * ax, Math.sin(t) * ay, 0);
       pos.lerp(tmpA, 1 - Math.exp(-dt * 2.5));
@@ -2091,7 +2103,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     // Nucleo instabile (v26): fase LENTA lunga (si colpisce), avviso fermo e luminoso, scatto breve con rimbalzo.
     const A = BALANCE.boss.anomalo;
     const near = MOON_ORBIT + e.radius + A.coreNear;
-    const far = Math.max(near + 0.5, A.coreFar);
+    const far = Math.max(near + 0.5, A.coreFar - b.pull);
     const mid = (near + far) / 2;
     b.cT -= dt;
     if (b.cT <= 0) {
@@ -2407,7 +2419,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const r0 = RIM + 0.28;
     mesh.position.set(Math.cos(angle) * r0 - Math.sin(angle) * side, Math.sin(angle) * r0 + Math.cos(angle) * side, 0.05);
     hooks.getScene().add(mesh);
-    const ranged = kind === "bomb" || kind === "grappolo" || kind === "termobarica";
+    const ranged = kind === "bomb" || kind === "grappolo" || kind === "termobarica" || kind === "msingle" || kind === "ricerca" || kind === "rada";
     const reach = ranged ? Math.max(life, range / Math.max(0.3, speed) + 0.2) : Math.max(life, (visibleRadius() + 1.6) / Math.max(0.3, speed));
     const shot: Shot = {
       mesh,
@@ -2452,6 +2464,88 @@ export function createDefenseMode(hooks: DefenseHooks) {
     fireBolt(a, "bolt", g.speed, st.damage, g.color, g.range, life, g.pierce, 0, 0, 0, size);
   }
 
+  /** Il boss in campo è colpibile ma nessuna arma lo raggiunge: cannone (nella modalità in uso) e tutte le torrette (distanza e cono). */
+  function bossOutOfReach(e: Enemy | undefined) {
+    if (!e || !e.bt || !targetable(e)) return false;
+    const pos = e.mesh.position;
+    const d = pos.length();
+    const vr = visualRadius(e);
+    const r0 = RIM + 0.28;
+    if (d - vr <= r0 + BALANCE.gun[state.mainGun].range) return false;
+    const ang = Math.atan2(pos.y, pos.x);
+    const slack = Math.asin(Math.min(1, vr / Math.max(vr, d)));
+    for (const t of turrets) {
+      if (d - vr > r0 + turretReach(t.kind)) continue;
+      const half = turretCone(t.kind) + (t.kind === "missile" ? (BALANCE.turrets.missile.sweepDeg * Math.PI) / 180 : 0) + slack;
+      if (Math.abs(angDelta(ang, t.angle)) <= half) return false;
+    }
+    return true;
+  }
+
+  function torpedoState() {
+    const e = enemies.find((x) => x.boss);
+    const available = bossOutOfReach(e);
+    return { available, cd: torpedoCd, cdMax: BALANCE.torpedo.cooldown, ready: available && torpedoCd <= 0 && torpedoes.length === 0, flying: torpedoes.length };
+  }
+
+  /** Siluro: parte dalla Terra verso il boss fuori portata e lo spinge verso la zona di tiro. Si usa solo se il boss è fuori portata di tutte le armi. */
+  function launchTorpedo() {
+    if (phase !== "play" || state.shop || state.guide || state.over || paused) return false;
+    const e = enemies.find((x) => x.boss);
+    if (!e || !torpedoState().ready) return false;
+    const T = BALANCE.torpedo;
+    const ang = Math.atan2(e.mesh.position.y, e.mesh.position.x);
+    const mesh = new THREE.Mesh(GEO.ball, basicMat(T.color));
+    mesh.scale.set(T.size * 2.6, T.size, T.size);
+    const r0 = RIM + 0.28;
+    mesh.position.set(Math.cos(ang) * r0, Math.sin(ang) * r0, 0.07);
+    mesh.rotation.z = ang;
+    hooks.getScene().add(mesh);
+    torpedoes.push({ mesh, target: e.id, life: T.life, trail: 0 });
+    torpedoCd = T.cooldown;
+    sfx("carica");
+    return true;
+  }
+
+  function tickTorpedoes(dt: number) {
+    const T = BALANCE.torpedo;
+    for (let i = torpedoes.length - 1; i >= 0; i -= 1) {
+      const t = torpedoes[i];
+      const e = enemies.find((x) => x.id === t.target);
+      t.life -= dt;
+      if (!e || !e.bt || t.life <= 0) {
+        disposeObject(t.mesh);
+        torpedoes.splice(i, 1);
+        continue;
+      }
+      const to = tmpA.copy(e.mesh.position).sub(t.mesh.position);
+      to.z = 0;
+      const dist = to.length();
+      if (dist <= visualRadius(e) + T.size) {
+        // Impatto: poco danno (scudi aggirati) e l'orbita del boss si accorcia di T.pull.
+        e.bt.pull += T.pull;
+        const at = t.mesh.position.clone();
+        bossDamage(e, T.damage, false, at);
+        burst(at, T.color, 14);
+        popText(at.clone().add(new THREE.Vector3(0, 0.35, 0.2)), "Spinto!", "#7dfff0");
+        hitShake = Math.min(0.5, hitShake + 0.2);
+        const ji = enemies.indexOf(e);
+        if (ji >= 0 && isDead(e)) killEnemy(ji);
+        disposeObject(t.mesh);
+        torpedoes.splice(i, 1);
+        continue;
+      }
+      to.multiplyScalar(1 / Math.max(1e-6, dist));
+      t.mesh.rotation.z = Math.atan2(to.y, to.x);
+      t.mesh.position.addScaledVector(to, Math.min(dist, T.speed * dt));
+      t.trail -= dt;
+      if (t.trail <= 0) {
+        burst(t.mesh.position, T.color, 1);
+        t.trail = 0.05;
+      }
+    }
+  }
+
   function calibreTier() {
     const tiers = BALANCE.turretUpgrades.calibre.tiers;
     let t: (typeof tiers)[number] = tiers[0];
@@ -2480,11 +2574,12 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const w = BALANCE.missiles[id];
     const cal = turretDamage();
     const r = warheadRadius(id);
-    if (id === "termobarica") return fireBolt(angle, "termobarica", 2.7, 0, 0xff5a2a, w.range, 3.5, 1, r, w.damage * cal);
-    if (id === "ricerca") return fireBolt(angle, "ricerca", 5.3, w.damage * cal, 0xffc14d, w.range, 3.5, 1, r, w.damage * cal * 0.4);
-    if (id === "grappolo") return fireBolt(angle, "grappolo", 3.6, 0, 0xffd27a, w.range, 2.3, 1, r, w.damage * cal);
-    if (id === "rada") return fireBolt(angle, "rada", 3.7, 0, 0xc9b6ff, w.range, 2.8, 1, r, w.damage * cal);
-    return fireBolt(angle, "msingle", 5.6, w.damage * cal, 0xffd27a, w.range, 2.3);
+    const rg = turretReach("missile");
+    if (id === "termobarica") return fireBolt(angle, "termobarica", 2.7, 0, 0xff5a2a, rg, 3.5, 1, r, w.damage * cal);
+    if (id === "ricerca") return fireBolt(angle, "ricerca", 5.3, w.damage * cal, 0xffc14d, rg, 3.5, 1, r, w.damage * cal * 0.4);
+    if (id === "grappolo") return fireBolt(angle, "grappolo", 3.6, 0, 0xffd27a, rg, 2.3, 1, r, w.damage * cal);
+    if (id === "rada") return fireBolt(angle, "rada", 3.7, 0, 0xc9b6ff, rg, 2.8, 1, r, w.damage * cal);
+    return fireBolt(angle, "msingle", 5.6, w.damage * cal, 0xffd27a, rg, 2.3);
   }
 
   /** Applica a un colpo appena sparato gli effetti della modalità della torretta. */
@@ -2501,7 +2596,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
     const facing = t.kind === "missile" ? missileFacing(t.angle) : t.angle;
     const cfg = BALANCE.turrets;
     const from = new THREE.Vector3(Math.cos(t.angle) * RIM, Math.sin(t.angle) * RIM, 0);
-    const aim = coneAim(facing, turretCone(t.kind), t.kind === "mortar" ? cfg.mortar.reach : Infinity, from, t.target);
+    // v28: solo i bersagli dentro la gittata reale (punto di partenza del colpo + gittata con Portata).
+    const aim = coneAim(facing, turretCone(t.kind), RIM + 0.28 + turretReach(t.kind), from, t.target);
     if (aim == null) return false;
     const cal = turretDamage();
     const ms = modeSpec(t.mode);
@@ -2510,13 +2606,13 @@ export function createDefenseMode(hooks: DefenseHooks) {
       sh = fireWarhead(aim.angle);
       t.cd = warheadCooldown(state.missile);
     } else if (t.kind === "mortar") {
-      const range = THREE.MathUtils.clamp(aim.dist - RIM - 0.28, 0.6, cfg.mortar.reach);
+      const range = THREE.MathUtils.clamp(aim.dist - RIM - 0.28, 0.6, turretReach("mortar"));
       const tier = calibreTier();
       sh = fireBolt(aim.angle, "bomb", 3.25, 0, tier.color, range, 0.5, 1, cfg.mortar.radius, cfg.mortar.damage * cal, 0, tier.size * 1.7);
       t.cd = cfg.mortar.cooldown * turretRate();
     } else {
       const tier = calibreTier();
-      sh = fireBolt(aim.angle, "bolt", 5.6, cfg.cannon.damage * cal, tier.color, cfg.cannon.range, 2.2, 1, 0, 0, 0, tier.size);
+      sh = fireBolt(aim.angle, "bolt", 5.6, cfg.cannon.damage * cal, tier.color, turretReach("cannon"), 2.2, 1, 0, 0, 0, tier.size);
       t.cd = cfg.cannon.cooldown * turretRate();
     }
     if (sh && t.mode) applyMode(sh, ms);
@@ -2626,6 +2722,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
     clearFx();
     for (const e of enemies) disposeObject(e.mesh);
     for (const p of projectiles) disposeObject(p.mesh);
+    for (const tp of torpedoes) disposeObject(tp.mesh);
+    torpedoes.length = 0;
     for (const p of particles) disposeObject(p.mesh);
     enemies.length = 0;
     projectiles.length = 0;
@@ -2700,6 +2798,9 @@ export function createDefenseMode(hooks: DefenseHooks) {
     veil = 0;
     for (const e of enemies) disposeObject(e.mesh);
     for (const shot of projectiles) disposeObject(shot.mesh);
+    for (const tp of torpedoes) disposeObject(tp.mesh);
+    torpedoes.length = 0;
+    torpedoCd = 0;
     for (const d of drops) disposeObject(d.mesh);
     enemies.length = 0;
     projectiles.length = 0;
@@ -3135,6 +3236,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
 
     if (!frozen && !state.shop) tickCoins(dt);
     fireCooldown -= dt;
+    torpedoCd = Math.max(0, torpedoCd - dt);
     for (const t of turrets) {
       t.cd = Math.max(0, t.cd - dt);
       t.burstT = Math.max(0, t.burstT - dt);
@@ -3159,6 +3261,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       if (phase !== "play") return;
     }
 
+    tickTorpedoes(dt);
     for (let i = projectiles.length - 1; i >= 0; i -= 1) {
       const p = projectiles[i];
       const homing = p.kind === "rada" || p.kind === "ricerca" || p.kind === "termobarica";
@@ -3186,7 +3289,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       p.mesh.position.addScaledVector(p.vel, dt);
       p.traveled += p.vel.length() * dt;
       p.life -= dt;
-      const ranged = (p.kind === "grappolo" || p.kind === "bomb" || p.kind === "termobarica" || p.kind === "bolt") && p.traveled >= p.range;
+      const ranged = p.traveled >= p.range;
       let spent = p.life <= 0 || ranged;
       // Collisioni sul segmento: si prende il bersaglio più vicino, non il primo in lista.
       // Senza pierce il colpo si ferma lì; con pierce ogni nemico viene danneggiato al massimo una volta.
@@ -3558,6 +3661,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
     // Lo shop ripreso funziona già durante l'ingresso della camera: un tocco su Continua non va perso sui dispositivi lenti.
     if (phase !== "play" && phase !== "enter") return false;
     if (type === "pause") return pause();
+    if (type === "torpedo") return launchTorpedo();
     if (type === "unpause") {
       if (!paused) return false;
       paused = false;
@@ -3687,12 +3791,13 @@ export function createDefenseMode(hooks: DefenseHooks) {
       state.gunLevels[id] = next;
       return true;
     }
-    if (type === "up-rate" || type === "up-cal") {
-      const key = type === "up-rate" ? "turretRate" : "turretCalibre";
-      const base = type === "up-rate" ? BALANCE.turretUpgrades.rate.base : BALANCE.turretUpgrades.calibre.base;
+    if (type === "up-rate" || type === "up-cal" || type === "up-range") {
+      const key = type === "up-rate" ? "turretRate" : type === "up-range" ? "turretRange" : "turretCalibre";
+      const base = type === "up-rate" ? BALANCE.turretUpgrades.rate.base : type === "up-range" ? BALANCE.turretUpgrades.range.base : BALANCE.turretUpgrades.calibre.base;
       const next = payLevel(base, state[key]);
       if (next == null) return false;
       state[key] = next;
+      if (type === "up-range") syncCannons();
       return true;
     }
     if (type === "up-reload" || type === "up-radius") {
@@ -3777,6 +3882,8 @@ export function createDefenseMode(hooks: DefenseHooks) {
       if (!on) return;
       for (const e of enemies) disposeObject(e.mesh);
       for (const p of projectiles) disposeObject(p.mesh);
+      for (const tp of torpedoes) disposeObject(tp.mesh);
+      torpedoes.length = 0;
       for (const h of hostiles) disposeObject(h.mesh);
       enemies.length = 0;
       projectiles.length = 0;
@@ -3926,6 +4033,15 @@ export function createDefenseMode(hooks: DefenseHooks) {
       return turrets.length - 1;
     },
     turretInfo: () => turrets.map((t, i) => ({ i, kind: t.kind, angle: t.angle, mode: t.mode, target: t.target, cd: t.cd, burstLeft: t.burstLeft })),
+    /** v28: un colpo del cannone personale (nella sandbox non spara da solo). */
+    fireMain: () => fireMainOnce(),
+    torpedoInfo: () => ({ ...torpedoState(), pull: enemies.find((x) => x.bt)?.bt?.pull ?? 0, torpedoes: torpedoes.length }),
+    resetTorpedoCd: () => {
+      torpedoCd = 0;
+    },
+    stepTorpedoes: (dt: number, n = 1) => {
+      for (let k = 0; k < n; k += 1) tickTorpedoes(dt);
+    },
     fireTurretNow: (i: number) => {
       const t = turrets[i];
       if (!t) return false;
@@ -3945,12 +4061,13 @@ export function createDefenseMode(hooks: DefenseHooks) {
     enemyInfo: () => enemies.map((e) => ({ id: e.id, hp: e.hp, slow: e.slow, x: e.mesh.position.x, y: e.mesh.position.y })),
     aimInfo: () => {
       const g = cannons[0];
-      const line = g?.userData.line as THREE.Mesh | undefined;
       const last = (m: THREE.Mesh | null | undefined) => (m ? { len: m.scale.x, alpha: (m.material as THREE.ShaderMaterial).uniforms.uAlpha.value as number } : null);
       return {
         maxLen: BALANCE.aim.maxLen,
         gunRange: BALANCE.gun[state.mainGun].range,
-        line: last(line),
+        gunHasLine: !!(g && g.children.some((c) => (c as THREE.Mesh).material instanceof THREE.ShaderMaterial)),
+        gunChildren: g ? g.children.length : 0,
+        crosshair: cross ? { visible: cross.visible, x: cross.position.x, y: cross.position.y } : null,
         turrets: turrets.map((t) => ({ kind: t.kind, ...last(t.cone), range: turretRange(t.kind) })),
         ghost: ghost ? { ...last(ghost.userData.cone as THREE.Mesh), valid: place ? !tooClose(place.angle) : null, locked: place?.locked ?? null, angle: place?.angle ?? null } : null,
       };
