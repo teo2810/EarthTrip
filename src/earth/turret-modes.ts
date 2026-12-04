@@ -131,7 +131,7 @@ export function upgradeHint(level: number, perLevel: number, max: number, kind: 
   const n = (lv: number) =>
     kind === "plus" ? Math.round(perLevel * lv * 100) : Math.round((1 - 1 / (1 + perLevel * lv)) * 100);
   const fmt = (lv: number) => `${kind === "rate" ? "−" : "+"}${n(lv)}%`;
-  if (level <= 0) return `prossimo: ${fmt(1)}`;
+  if (level <= 0) return `Prossimo: ${fmt(1)}`;
   if (level >= max) return fmt(level);
   return `${fmt(level)} · prossimo: ${fmt(level + 1)}`;
 }
