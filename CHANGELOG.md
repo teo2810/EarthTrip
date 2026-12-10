@@ -1,5 +1,15 @@
 # Changelog
 
+## v30 · 2026-12-10
+
+- **Sistema solare.** Entrata dal pulsante **Astro** esistente (nessuna voce nuova nel dock). Con Astro attivo compare la **barra Astro** sopra il dock con tre controlli: **Scala vista** (Terra | Sistema solare), **Missioni** (Terra | Sistema solare | Tutte), **Distanze** (Compressa | Reale). Spegnere Astro riporta alla vista Terra e toglie la barra; la barra non c'è in «Difendi la Terra».
+- Vista Sistema solare: scena SVG dall'alto con Sole, otto orbite (calcolate dalle posizioni reali), fascia degli asteroidi, pianeti alla data simulata, trascinamento, zoom (rotella, pizzico, pulsanti) e «Inquadra». Scala **compressa** (logaritmica, Nettuno = 1) di default; **Reale** lineare. La scena 3D della Terra si ferma mentre la vista è aperta.
+- **Filtro missioni** sull'apogeo dei TLE (`a·(1+e) − 6.371 km`): Terra ≤ 384.400 km, Sistema solare oltre + sonde e L1/L2, Tutte. Vale anche sul globo (con Astro attivo). Nella vista Sistema solare i satelliti terrestri sono un solo marcatore «Orbita terrestre».
+- **Sonde**: Parker Solar Probe, Europa Clipper, Psyche, Lucy, New Horizons, Voyager 1 e 2 da una tabella **JPL Horizons** inclusa nel bundle (`src/earth/probe-ephemeris.ts`, generata da `scripts/gen-probe-ephemeris.mjs`), nessun servizio esterno a runtime; SOHO · L1 e JWST · L2 calcolati. Fuori dal periodo coperto (2025–2031) la scheda dice «indicativa».
+- **Scheda pianeta** con la stessa `.et-card` dei satelliti: distanza dalla Terra (con intervallo), periodo orbitale, durata del giorno, distanza dal Sole, asse, lune, tre curiosità; sulla mappa asse inclinato e rotazione in stile Astro. Dati NASA NSSDC (Planetary Fact Sheets). Schede anche per sonde, L1/L2 e «Orbita terrestre».
+- Test: `solar.test.ts` (17 test unitari) ed e2e `v30.mjs` (307 verifiche, con layout senza sovrapposizioni a 1366×768, 390×844 e 844×390).
+- Service worker: solo il nome della cache (`earthtrip-v30`), rete-prima, senza `skipWaiting` né ricarica automatica.
+
 ## v29 · 2026-12-04
 
 - Shop di fine ondata: pannello a misura fissa per tutte le schede (intestazione, barra delle schede e piè di pagina fermi; scorre solo il contenuto). Su Missili il riquadro non si rimpicciolisce più né si centra in verticale.

@@ -15,6 +15,7 @@ import { Body, GeoVector, RotateVector, Rotation_EQJ_EQD, SiderealTime } from "a
 import { map as createMap, tileLayer, type Map as LeafletMap } from "leaflet";
 import { FALLBACK_SATS } from "@/earth/fallback-tle";
 import { DEFAULT_FLAGS, type EarthApi, type Flags, type MissionKind, type Regime, type SatGroup, type Selection, type Telemetry } from "@/earth/types";
+import { apogeeKmFromElements, satPassesFilter, LUNAR_APOGEE_KM, type MissionFilter } from "@/earth/solar";
 
 const EARTH_KM = 6371;
 const MOON_R = 0.2727;
@@ -126,6 +127,8 @@ type SatObj = {
   lon: number;
   incDeg: number;
   periodMin: number;
+  /** Apogeo sopra la superficie (km): decide se la missione è «Terra» (≤ 384.400 km) o «Sistema solare». */
+  apogeeKm: number;
 };
 
 type GeoLabel = {
@@ -164,6 +167,9 @@ const noopApi: EarthApi = {
   buyDefenseUpgrade: () => false,
   triggerLunarPulse() {},
   setDefenseZoom() {},
+  setMissionFilter() {},
+  setSolar() {},
+  satSummary: () => ({ near: 0, far: [] }),
 };
 
 export function mountEarth(
@@ -199,6 +205,9 @@ export function mountEarth(
   let selectedMoon: number | null = null;
   let tleMode: Telemetry["tle"] = "cache";
   let disposed = false;
+  /** Filtro missioni della barra Astro (null = nessun filtro) e vista Sistema solare (la scena 3D sta ferma). */
+  let missionFilter: MissionFilter | null = null;
+  let solarMode = false;
   let map: LeafletMap | null = null;
   let mapPinned = false;
   let readySent = false;
@@ -484,6 +493,14 @@ export function mountEarth(
         publish(true);
         return { name: sat.raw.name, group: sat.group, regime: sat.regime };
       },
+      /** Test (v30): quanti satelliti sono visibili e quanti passano il filtro missioni. */
+      visibleSats: () => sats.filter((x) => x.root.visible).length,
+      /** Test (v30): forza l'apogeo di un satellite (km) per provare il filtro «Sistema solare». */
+      setApogee: (n: number, km: number) => {
+        const sat = sats.find((x) => x.raw.norad === n);
+        if (sat) sat.apogeeKm = km;
+        return Boolean(sat);
+      },
       satList: () => sats.map((x) => ({ norad: x.raw.norad, name: x.raw.name, group: x.group, regime: x.regime })),
       globe: () => {
         const dist = camera.position.length();
@@ -736,6 +753,7 @@ export function mountEarth(
         lon: probe.lon,
         incDeg: (satrec.inclo * 180) / Math.PI,
         periodMin: (2 * Math.PI) / satrec.no,
+        apogeeKm: apogeeKmFromElements(satrec.no, satrec.ecco),
       };
       line.visible = traceOn(sat);
       root.visible = bandOn(sat);
@@ -891,6 +909,12 @@ export function mountEarth(
   let raf = 0;
   const loop = () => {
     if (disposed) return;
+    if (solarMode) {
+      // Vista Sistema solare: la scena 3D è nascosta, niente rendering né SGP4.
+      lastTick = performance.now();
+      raf = requestAnimationFrame(loop);
+      return;
+    }
     try {
       const nowTick = performance.now();
       const rawDt = (nowTick - lastTick) / 1000;
@@ -1015,6 +1039,7 @@ export function mountEarth(
   }
 
   function bandOn(sat: SatObj) {
+    if (!satPassesFilter(missionFilter, sat.apogeeKm)) return false;
     const cam = camera.position.length();
     const pinned = sat.raw.norad === selectedNorad || sat.raw.norad === followNorad;
     if (!pinned && sat.regime === "leo" && cam > 8) return false;
@@ -1827,6 +1852,26 @@ export function mountEarth(
     buyDefenseUpgrade: (type: string) => defense.buyUpgrade(type),
     triggerLunarPulse: () => defense.lunarShockwave(),
     setDefenseZoom: (t: number) => defense.setZoom01(t),
+    setMissionFilter(f) {
+      missionFilter = f;
+      orbitAt = 0;
+      const date = simDate();
+      updateSatPositions(date);
+    },
+    setSolar(on) {
+      if (solarMode === on) return;
+      solarMode = on;
+      if (!on) {
+        lastTick = performance.now();
+        publish(true);
+      }
+    },
+    satSummary() {
+      const far = sats
+        .filter((s) => s.apogeeKm > LUNAR_APOGEE_KM)
+        .map((s) => ({ name: s.raw.name, norad: s.raw.norad, apogeeKm: Math.round(s.apogeeKm) }));
+      return { near: sats.length - far.length, far };
+    },
   };
 }
 

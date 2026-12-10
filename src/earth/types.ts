@@ -112,6 +112,12 @@ export type EarthApi = {
   buyDefenseUpgrade: (type: string) => boolean;
   triggerLunarPulse: () => void;
   setDefenseZoom: (t: number) => void;
+  /** Filtro missioni della barra Astro (null = tutte, senza filtro). */
+  setMissionFilter: (f: "earth" | "solar" | "all" | null) => void;
+  /** Con la vista Sistema solare la scena 3D si ferma (nessun rendering). */
+  setSolar: (on: boolean) => void;
+  /** Quanti satelliti sono «terrestri» (apogeo ≤ 384.400 km) e quali vanno oltre. */
+  satSummary: () => { near: number; far: { name: string; norad: number; apogeeKm: number }[] };
 };
 
 export type Telemetry = {

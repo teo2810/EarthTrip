@@ -1,0 +1,495 @@
+/**
+ * Sistema solare (v30): logica pura, senza three.js né DOM, così si prova con i test unitari.
+ *
+ * Fonti:
+ *  - Pianeti: NASA NSSDC Planetary Fact Sheet (https://nssdc.gsfc.nasa.gov/planetary/factsheet/), tabelle
+ *    «Orbital parameters», «Observational parameters» e «Mean Orbital Elements (J2000)». Posizioni alla data scelta:
+ *    astronomy-engine (VSOP87), già dipendenza del progetto.
+ *  - Sonde: tabella JPL Horizons inclusa nel bundle (probe-ephemeris.ts, generata da scripts/gen-probe-ephemeris.mjs).
+ *    L1 e L2 sono calcolate: 0,01 UA (1,5 milioni di km) dalla Terra lungo la linea Sole–Terra.
+ *  - Filtro missioni: apogeo = a·(1+e) − 6.371 km dal TLE; Terra se ≤ 384.400 km (distanza media della Luna).
+ */
+import { Body, GeoVector, HelioVector, RotateVector, Rotation_EQJ_ECL } from "astronomy-engine";
+import { PROBE_EPHEMERIS, PROBE_EPHEMERIS_START } from "./probe-ephemeris.ts";
+
+export const AU_KM = 149_597_870.7;
+export const EARTH_RADIUS_KM = 6371;
+/** Distanza media della Luna: oltre questo apogeo una missione non è più «terrestre». */
+export const LUNAR_APOGEE_KM = 384_400;
+const MU_EARTH = 398_600.4418;
+
+export type MissionFilter = "earth" | "solar" | "all";
+export type SolarScale = "log" | "real";
+
+/* ---------------------------------------------------------------- filtro missioni */
+
+/** Apogeo (km sopra la superficie) da moto medio (rad/min, come satrec.no) ed eccentricità. */
+export function apogeeKmFromElements(meanMotionRadPerMin: number, ecc: number): number {
+  const n = meanMotionRadPerMin / 60;
+  const a = Math.cbrt(MU_EARTH / (n * n));
+  return a * (1 + ecc) - EARTH_RADIUS_KM;
+}
+
+/** «earth» fino a 384.400 km compresi, «solar» oltre. */
+export function classifyApogee(apogeeKm: number): "earth" | "solar" {
+  return apogeeKm <= LUNAR_APOGEE_KM ? "earth" : "solar";
+}
+
+/** Il satellite resta visibile con questo filtro (vista Terra)? Filtro nullo = nessun filtro. */
+export function satPassesFilter(filter: MissionFilter | null, apogeeKm: number): boolean {
+  if (!filter || filter === "all") return true;
+  return classifyApogee(apogeeKm) === filter;
+}
+
+export type SolarLayers = {
+  /** Satelliti terrestri raccolti in un solo marcatore «Orbita terrestre». */
+  earthCluster: boolean;
+  /** Satelliti con apogeo oltre l'orbita lunare, attorno alla Terra. */
+  farSats: boolean;
+  /** Sonde interplanetarie. */
+  probes: boolean;
+  /** Missioni ai punti di Lagrange L1/L2. */
+  lagrange: boolean;
+};
+
+/** Cosa mostra la vista Sistema solare con ciascun filtro. */
+export function solarLayers(filter: MissionFilter): SolarLayers {
+  if (filter === "earth") return { earthCluster: true, farSats: false, probes: false, lagrange: false };
+  if (filter === "solar") return { earthCluster: false, farSats: true, probes: true, lagrange: true };
+  return { earthCluster: true, farSats: true, probes: true, lagrange: true };
+}
+
+/* ---------------------------------------------------------------- scala delle distanze */
+
+/** Semiasse maggiore di Nettuno (UA): a questa distanza il raggio normalizzato vale 1. */
+export const NEPTUNE_AU = 30.07;
+/** Scala compressa: r = log10(1 + d/0,2 UA), normalizzato su Nettuno. */
+const LOG_SOFT_AU = 0.2;
+const LOG_NORM = Math.log10(1 + NEPTUNE_AU / LOG_SOFT_AU);
+/** Oltre questo raggio normalizzato gli oggetti lontani (Voyager) si fermano sul bordo, fuori scala. */
+export const EDGE_F = 1.2;
+
+export function scaleRadius(au: number, mode: SolarScale): number {
+  if (au <= 0) return 0;
+  return mode === "log" ? Math.log10(1 + au / LOG_SOFT_AU) / LOG_NORM : au / NEPTUNE_AU;
+}
+
+export function unscaleRadius(f: number, mode: SolarScale): number {
+  if (f <= 0) return 0;
+  return mode === "log" ? LOG_SOFT_AU * (Math.pow(10, f * LOG_NORM) - 1) : f * NEPTUNE_AU;
+}
+
+export type SolarView = {
+  /** Centro del Sole sullo schermo e raggio di Nettuno in pixel, a zoom 1. */
+  cx: number;
+  cy: number;
+  R: number;
+  /** Schiacciamento verticale (vista inclinata sul piano dell'eclittica). */
+  squash: number;
+  /** Zoom e spostamento. */
+  k: number;
+  panX: number;
+  panY: number;
+};
+
+/** Longitudine eliocentrica (gradi, antioraria vista dal polo nord dell'eclittica) e raggio normalizzato → pixel. */
+export function projectPolar(lonDeg: number, f: number, v: SolarView): { x: number; y: number } {
+  const t = (-lonDeg * Math.PI) / 180;
+  return {
+    x: v.cx + v.panX + v.k * v.R * f * Math.cos(t),
+    y: v.cy + v.panY + v.k * v.R * f * v.squash * Math.sin(t),
+  };
+}
+
+/** Inversa di projectPolar. */
+export function unprojectPolar(x: number, y: number, v: SolarView): { lonDeg: number; f: number } {
+  const dx = (x - v.cx - v.panX) / (v.k * v.R);
+  const dy = (y - v.cy - v.panY) / (v.k * v.R * v.squash);
+  const f = Math.hypot(dx, dy);
+  const lon = (-Math.atan2(dy, dx) * 180) / Math.PI;
+  return { lonDeg: ((lon % 360) + 360) % 360, f };
+}
+
+/** Raggio massimo dell'inquadratura intera: Nettuno più il bordo dei corpi fuori scala e le etichette. */
+export const FIT_OUT = 1.3;
+
+/** R che fa stare tutto il sistema nel rettangolo libero (larghezza w, altezza h). */
+export function fitRadius(w: number, h: number, squash: number, margin = 14): number {
+  const rx = (w / 2 - margin) / FIT_OUT;
+  const ry = (h / 2 - margin) / (FIT_OUT * squash);
+  return Math.max(24, Math.min(rx, ry));
+}
+
+/* ---------------------------------------------------------------- pianeti (NASA NSSDC) */
+
+export type PlanetId = "mercurio" | "venere" | "terra" | "marte" | "giove" | "saturno" | "urano" | "nettuno";
+
+export type Planet = {
+  id: PlanetId;
+  name: string;
+  body: Body;
+  /** Posto dal Sole. */
+  order: number;
+  /** Semiasse maggiore, milioni di km e UA. */
+  aMkm: number;
+  aAu: number;
+  /** Periodo orbitale siderale, giorni. */
+  periodDays: number;
+  /** Rotazione siderale in ore (negativa = retrograda) e durata del giorno solare in ore. */
+  rotationH: number;
+  dayH: number;
+  /** Inclinazione dell'asse sull'orbita, gradi. */
+  obliquityDeg: number;
+  /** Distanza dalla Terra minima e massima, milioni di km. */
+  earthMinMkm: number;
+  earthMaxMkm: number;
+  moons: number;
+  color: string;
+  /** Raggio del disco sullo schermo (non in scala), pixel. */
+  markerR: number;
+  /** Descrizione dell'asse per la scheda. */
+  axisNote: string;
+  facts: string[];
+};
+
+export const PLANETS: Planet[] = [
+  {
+    id: "mercurio", name: "Mercurio", body: Body.Mercury, order: 1,
+    aMkm: 57.909, aAu: 0.38709893, periodDays: 87.969, rotationH: 1407.6, dayH: 4222.6, obliquityDeg: 0.034,
+    earthMinMkm: 77.3, earthMaxMkm: 221.9, moons: 0, color: "#a9a29a", markerR: 3.5,
+    axisNote: "quasi dritto (0,03°): niente stagioni",
+    facts: [
+      "È il pianeta più piccolo e più vicino al Sole: un anno dura solo 88 giorni.",
+      "Un giorno solare dura 176 giorni terrestri, il doppio del suo anno.",
+      "Non ha lune. Le temperature vanno da circa 430 °C di giorno a −180 °C di notte.",
+    ],
+  },
+  {
+    id: "venere", name: "Venere", body: Body.Venus, order: 2,
+    aMkm: 108.21, aAu: 0.72333199, periodDays: 224.701, rotationH: -5832.6, dayH: 2802.0, obliquityDeg: 177.36,
+    earthMinMkm: 38.2, earthMaxMkm: 261.0, moons: 0, color: "#e3c27c", markerR: 5.5,
+    axisNote: "capovolto (177,4°): ruota al contrario",
+    facts: [
+      "Ruota al contrario degli altri pianeti: il Sole vi sorgerebbe a ovest.",
+      "Un giorno solare dura 117 giorni terrestri, più di metà del suo anno (225 giorni).",
+      "In superficie ci sono 92 bar e 464 °C: il pianeta più caldo del Sistema solare.",
+    ],
+  },
+  {
+    id: "terra", name: "Terra", body: Body.Earth, order: 3,
+    aMkm: 149.598, aAu: 1, periodDays: 365.256, rotationH: 23.9345, dayH: 24.0, obliquityDeg: 23.44,
+    earthMinMkm: 0, earthMaxMkm: 0, moons: 1, color: "#4f9be0", markerR: 6,
+    axisNote: "inclinato di 23,4°: da qui le stagioni",
+    facts: [
+      "È l'unico pianeta noto con acqua liquida in superficie e con vita.",
+      "Un giorno siderale dura 23 h 56 min; il giorno solare, 24 h.",
+      "Ha una sola luna, a circa 384.400 km, e un anno di 365,26 giorni.",
+    ],
+  },
+  {
+    id: "marte", name: "Marte", body: Body.Mars, order: 4,
+    aMkm: 227.956, aAu: 1.52366231, periodDays: 686.98, rotationH: 24.6229, dayH: 24.6597, obliquityDeg: 25.19,
+    earthMinMkm: 54.6, earthMaxMkm: 401.4, moons: 2, color: "#d0684a", markerR: 5,
+    axisNote: "inclinato di 25,2°, come la Terra (23,4°)",
+    facts: [
+      "Olympus Mons è alto circa 22 km: il vulcano più grande del Sistema solare.",
+      "Ha due lune piccole, Phobos e Deimos.",
+      "Un anno marziano dura quasi due anni terrestri e ha quattro stagioni.",
+    ],
+  },
+  {
+    id: "giove", name: "Giove", body: Body.Jupiter, order: 5,
+    aMkm: 778.479, aAu: 5.20336301, periodDays: 4332.589, rotationH: 9.925, dayH: 9.9259, obliquityDeg: 3.13,
+    earthMinMkm: 588.5, earthMaxMkm: 968.5, moons: 95, color: "#d8b48a", markerR: 14,
+    axisNote: "quasi dritto (3,1°)",
+    facts: [
+      "Il pianeta più grande: la sua massa è 318 volte quella della Terra.",
+      "Ruota in meno di 10 ore, più in fretta di ogni altro pianeta.",
+      "Ha 95 lune note e un sottile sistema di anelli.",
+    ],
+  },
+  {
+    id: "saturno", name: "Saturno", body: Body.Saturn, order: 6,
+    aMkm: 1432.041, aAu: 9.53707032, periodDays: 10755.699, rotationH: 10.656, dayH: 10.656, obliquityDeg: 26.73,
+    earthMinMkm: 1205.5, earthMaxMkm: 1658.6, moons: 274, color: "#e6d3a0", markerR: 11.5,
+    axisNote: "inclinato di 26,7°: gli anelli si aprono e si chiudono",
+    facts: [
+      "I suoi anelli sono fatti soprattutto di ghiaccio d'acqua.",
+      "La densità media è 687 kg/m³, meno dell'acqua: galleggerebbe.",
+      "Ha 274 lune note, tra cui Titano.",
+    ],
+  },
+  {
+    id: "urano", name: "Urano", body: Body.Uranus, order: 7,
+    aMkm: 2867.043, aAu: 19.19126393, periodDays: 30685.4, rotationH: -17.24, dayH: 17.24, obliquityDeg: 97.77,
+    earthMinMkm: 2580.6, earthMaxMkm: 3153.5, moons: 28, color: "#9ad6dc", markerR: 8.5,
+    axisNote: "quasi sdraiato (97,8°): ruota di lato",
+    facts: [
+      "Ruota quasi sdraiato sull'orbita, con l'asse inclinato di 97,8°.",
+      "Un anno dura 84 anni terrestri: ogni polo ha circa 42 anni di luce e 42 di buio.",
+      "Ha 28 lune note e anelli sottili.",
+    ],
+  },
+  {
+    id: "nettuno", name: "Nettuno", body: Body.Neptune, order: 8,
+    aMkm: 4514.953, aAu: 30.06896348, periodDays: 60189.018, rotationH: 16.11, dayH: 16.11, obliquityDeg: 28.32,
+    earthMinMkm: 4319.0, earthMaxMkm: 4711.0, moons: 16, color: "#5b7fe0", markerR: 8,
+    axisNote: "inclinato di 28,3°, poco più della Terra",
+    facts: [
+      "Il pianeta più lontano dal Sole: un anno dura 165 anni terrestri.",
+      "I venti arrivano a 580 m/s (oltre 2.000 km/h), i più veloci del Sistema solare.",
+      "Fu trovato nel 1846 dopo che Adams e Le Verrier ne avevano calcolato la posizione.",
+    ],
+  },
+];
+
+export const PLANET_BY_ID: Record<PlanetId, Planet> = Object.fromEntries(PLANETS.map((p) => [p.id, p])) as Record<PlanetId, Planet>;
+
+export type HelioState = { x: number; y: number; z: number; lonDeg: number; rAu: number };
+
+const EQJ_TO_ECL = Rotation_EQJ_ECL();
+
+function toState(x: number, y: number, z: number): HelioState {
+  const lon = (Math.atan2(y, x) * 180) / Math.PI;
+  return { x, y, z, lonDeg: ((lon % 360) + 360) % 360, rAu: Math.hypot(x, y, z) };
+}
+
+/** Posizione eliocentrica nell'eclittica J2000 (UA). */
+export function helioState(body: Body, date: Date): HelioState {
+  const v = RotateVector(EQJ_TO_ECL, HelioVector(body, date));
+  return toState(v.x, v.y, v.z);
+}
+
+/** Distanza dalla Terra in milioni di km alla data data. */
+export function earthDistanceMkm(body: Body, date: Date): number {
+  const v = GeoVector(body, date, true);
+  return (Math.hypot(v.x, v.y, v.z) * AU_KM) / 1e6;
+}
+
+/** Percorso di un'orbita: n punti lungo un periodo siderale a partire da `date`, chiuso sul primo punto. */
+export function orbitPath(planet: Planet, date: Date, n = 120): { lonDeg: number; rAu: number }[] {
+  const out: { lonDeg: number; rAu: number }[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const t = new Date(date.getTime() + (planet.periodDays * 86_400_000 * i) / n);
+    const s = helioState(planet.body, t);
+    out.push({ lonDeg: s.lonDeg, rAu: s.rAu });
+  }
+  out.push(out[0]);
+  return out;
+}
+
+/* ---------------------------------------------------------------- scheda: formattazione */
+
+const nf = new Intl.NumberFormat("it-IT");
+const comma = (x: number, digits: number) => x.toFixed(digits).replace(".", ",");
+
+/** «24 h 40 min» sotto i due giorni, «176 giorni» oltre. */
+export function fmtDuration(hours: number): string {
+  const h = Math.abs(hours);
+  if (h < 48) {
+    let hh = Math.floor(h);
+    let mm = Math.round((h - hh) * 60);
+    if (mm === 60) {
+      hh += 1;
+      mm = 0;
+    }
+    return mm === 0 ? `${hh} h` : `${hh} h ${mm} min`;
+  }
+  const d = h / 24;
+  return d >= 100 ? `${nf.format(Math.round(d))} giorni` : `${comma(d, 1)} giorni`;
+}
+
+/** Periodo orbitale: giorni sotto i mille, anni sopra; la seconda riga dà l'altra unità. */
+export function fmtOrbitPeriod(days: number): { main: string; sub: string } {
+  const years = days / 365.256;
+  if (days < 1000) return { main: `${nf.format(Math.round(days))} giorni`, sub: `${comma(years, years < 1 ? 2 : 2)} anni terrestri` };
+  return { main: `${comma(years, years < 100 ? 1 : 0)} anni`, sub: `${nf.format(Math.round(days))} giorni` };
+}
+
+export function fmtMkm(mkm: number): string {
+  return `${nf.format(Math.round(mkm))} mln km`;
+}
+
+export function fmtAu(au: number): string {
+  return `${au >= 100 ? nf.format(Math.round(au)) : comma(au, au >= 10 ? 1 : 2)} UA`;
+}
+
+/* ---------------------------------------------------------------- sonde e punti di Lagrange */
+
+export type ProbeId = "parker" | "europa-clipper" | "psyche" | "lucy" | "new-horizons" | "voyager-1" | "voyager-2" | "jwst" | "soho";
+
+export type Probe = {
+  id: ProbeId;
+  name: string;
+  /** Etichetta sulla mappa. */
+  label: string;
+  agency: string;
+  kind: "ephemeris" | "lagrange";
+  lagrange?: "L1" | "L2";
+  blurb: string;
+};
+
+export const PROBES: Probe[] = [
+  { id: "parker", name: "Parker Solar Probe", label: "Parker Solar Probe", agency: "NASA", kind: "ephemeris",
+    blurb: "Passa a circa 6 milioni di km dal Sole ogni 88 giorni: è l'oggetto costruito dall'uomo più vicino alla nostra stella." },
+  { id: "europa-clipper", name: "Europa Clipper", label: "Europa Clipper", agency: "NASA", kind: "ephemeris",
+    blurb: "Va verso Giove, dove arriverà nel 2030 per studiare l'oceano nascosto sotto il ghiaccio di Europa." },
+  { id: "psyche", name: "Psyche", label: "Psyche", agency: "NASA", kind: "ephemeris",
+    blurb: "Raggiungerà nel 2029 l'asteroide metallico (16) Psyche, nella fascia principale." },
+  { id: "lucy", name: "Lucy", label: "Lucy", agency: "NASA", kind: "ephemeris",
+    blurb: "Visita gli asteroidi Troiani di Giove, resti dei primi tempi del Sistema solare." },
+  { id: "new-horizons", name: "New Horizons", label: "New Horizons", agency: "NASA", kind: "ephemeris",
+    blurb: "Ha sorvolato Plutone nel 2015 e Arrokoth nel 2019: ora esplora la fascia di Kuiper." },
+  { id: "voyager-1", name: "Voyager 1", label: "Voyager 1", agency: "NASA", kind: "ephemeris",
+    blurb: "Lanciata nel 1977, è l'oggetto umano più lontano dalla Terra: è nello spazio interstellare dal 2012." },
+  { id: "voyager-2", name: "Voyager 2", label: "Voyager 2", agency: "NASA", kind: "ephemeris",
+    blurb: "Unica sonda ad aver visitato Urano e Nettuno; è nello spazio interstellare dal 2018." },
+  { id: "jwst", name: "James Webb Space Telescope", label: "JWST · L2", agency: "NASA · ESA · CSA", kind: "lagrange", lagrange: "L2",
+    blurb: "Telescopio a infrarossi nel punto L2, 1,5 milioni di km dalla Terra dal lato opposto al Sole." },
+  { id: "soho", name: "SOHO", label: "SOHO · L1", agency: "ESA · NASA", kind: "lagrange", lagrange: "L1",
+    blurb: "Osserva il Sole senza pause dal punto L1, 1,5 milioni di km dalla Terra verso il Sole." },
+];
+
+export const PROBE_BY_ID: Record<ProbeId, Probe> = Object.fromEntries(PROBES.map((p) => [p.id, p])) as Record<ProbeId, Probe>;
+
+/** Distanza di L1 e L2 dalla Terra: 1,5 milioni di km. */
+export const LAGRANGE_AU = 1_500_000 / AU_KM;
+
+const PROBE_T0 = Date.parse(PROBE_EPHEMERIS_START);
+
+/** Interpola la tabella Horizons (lineare tra campioni); prima dell'inizio resta il primo punto, dopo la fine
+ * le rotte di fuga proseguono in linea retta e le altre restano sull'ultimo punto. */
+export function tablePosition(key: string, date: Date): HelioState | null {
+  const tab = PROBE_EPHEMERIS[key];
+  if (!tab) return null;
+  const n = tab.xyz.length / 3;
+  const stepMs = tab.step * 86_400_000;
+  const f = (date.getTime() - PROBE_T0) / stepMs;
+  const at = (i: number) => [tab.xyz[3 * i], tab.xyz[3 * i + 1], tab.xyz[3 * i + 2]];
+  if (f <= 0) {
+    const [x, y, z] = at(0);
+    return toState(x, y, z);
+  }
+  if (f >= n - 1) {
+    const [x1, y1, z1] = at(n - 1);
+    if (!tab.escape) return toState(x1, y1, z1);
+    const [x0, y0, z0] = at(n - 2);
+    const e = f - (n - 1);
+    return toState(x1 + (x1 - x0) * e, y1 + (y1 - y0) * e, z1 + (z1 - z0) * e);
+  }
+  const i = Math.floor(f);
+  const u = f - i;
+  const [x0, y0, z0] = at(i);
+  const [x1, y1, z1] = at(i + 1);
+  return toState(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, z0 + (z1 - z0) * u);
+}
+
+/** horizons = dentro la tabella; estrapolata = fuori dal periodo coperto (posizione indicativa); calcolata = L1/L2. */
+export type ProbeSource = "horizons" | "estrapolata" | "calcolata";
+export type ProbeState = HelioState & { id: ProbeId; source: ProbeSource };
+
+/** La data cade nel periodo coperto dalla tabella della sonda? */
+export function inTableCoverage(key: string, date: Date): boolean {
+  const tab = PROBE_EPHEMERIS[key];
+  if (!tab) return false;
+  const t = date.getTime();
+  return t >= PROBE_T0 && t <= PROBE_T0 + (tab.xyz.length / 3 - 1) * tab.step * 86_400_000;
+}
+
+/** Posizione eliocentrica di una sonda: tabella Horizons, oppure L1/L2 calcolati dalla posizione della Terra. */
+export function probeState(id: ProbeId, date: Date): ProbeState | null {
+  const probe = PROBE_BY_ID[id];
+  if (!probe) return null;
+  if (probe.kind === "lagrange") {
+    const e = helioState(Body.Earth, date);
+    const sign = probe.lagrange === "L2" ? 1 : -1;
+    const k = 1 + (sign * LAGRANGE_AU) / e.rAu;
+    return { ...toState(e.x * k, e.y * k, e.z * k), id, source: "calcolata" };
+  }
+  const s = tablePosition(id, date);
+  return s ? { ...s, id, source: inTableCoverage(id, date) ? "horizons" : "estrapolata" } : null;
+}
+
+/** Distanza dalla Terra (UA) di un punto eliocentrico. */
+export function distanceFromEarthAu(s: HelioState, date: Date): number {
+  const e = helioState(Body.Earth, date);
+  return Math.hypot(s.x - e.x, s.y - e.y, s.z - e.z);
+}
+
+/** Raggio normalizzato disegnato: oltre EDGE_F il corpo resta sul bordo (fuori scala). */
+export function drawRadius(rAu: number, mode: SolarScale): { f: number; offScale: boolean } {
+  const f = scaleRadius(rAu, mode);
+  return f > EDGE_F ? { f: EDGE_F, offScale: true } : { f, offScale: false };
+}
+
+/* ---------------------------------------------------------------- etichette senza sovrapposizioni */
+
+export type LabelBox = { x: number; y: number; w: number; h: number };
+
+export type LabelItem = {
+  id: string;
+  /** Posizione del marcatore e suo raggio. */
+  x: number;
+  y: number;
+  r: number;
+  w: number;
+  h: number;
+  /** Più alto = più importante: se non c'è posto, le etichette meno importanti si nascondono. */
+  prio: number;
+  /** Se le posizioni attorno al marcatore sono occupate, prova anche più lontano (testo Astro del pianeta scelto). */
+  far?: boolean;
+};
+
+const overlap = (a: LabelBox, b: LabelBox, pad = 2) =>
+  a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+
+/**
+ * Sceglie per ogni etichetta una posizione attorno al marcatore che non tocchi le altre etichette,
+ * i marcatori e i corpi d'ostacolo, e che stia nell'area. Restituisce solo quelle che hanno trovato posto.
+ */
+export function placeLabels(
+  items: LabelItem[],
+  area: LabelBox,
+  obstacles: LabelBox[] = [],
+): Map<string, LabelBox> {
+  const placed = new Map<string, LabelBox>();
+  const taken: LabelBox[] = [...obstacles];
+  for (const it of items) taken.push({ x: it.x - it.r - 1, y: it.y - it.r - 1, w: 2 * it.r + 2, h: 2 * it.r + 2 });
+  const sorted = [...items].sort((a, b) => b.prio - a.prio);
+  for (const it of sorted) {
+    const gap = it.r + 4;
+    const cands: LabelBox[] = [
+      { x: it.x + gap, y: it.y - it.h / 2, w: it.w, h: it.h },
+      { x: it.x - gap - it.w, y: it.y - it.h / 2, w: it.w, h: it.h },
+      { x: it.x - it.w / 2, y: it.y - gap - it.h, w: it.w, h: it.h },
+      { x: it.x - it.w / 2, y: it.y + gap, w: it.w, h: it.h },
+      { x: it.x + gap * 0.7, y: it.y - gap * 0.7 - it.h, w: it.w, h: it.h },
+      { x: it.x - gap * 0.7 - it.w, y: it.y - gap * 0.7 - it.h, w: it.w, h: it.h },
+      { x: it.x + gap * 0.7, y: it.y + gap * 0.7, w: it.w, h: it.h },
+      { x: it.x - gap * 0.7 - it.w, y: it.y + gap * 0.7, w: it.w, h: it.h },
+      { x: it.x + gap, y: it.y - it.h * 1.6, w: it.w, h: it.h },
+      { x: it.x + gap, y: it.y + it.h * 0.6, w: it.w, h: it.h },
+      { x: it.x - gap - it.w, y: it.y - it.h * 1.6, w: it.w, h: it.h },
+      { x: it.x - gap - it.w, y: it.y + it.h * 0.6, w: it.w, h: it.h },
+    ];
+    if (it.far) {
+      for (const k of [1.7, 2.6, 3.6]) {
+        for (let a = 0; a < 360; a += 30) {
+          const ang = (a * Math.PI) / 180;
+          const cx = it.x + Math.cos(ang) * gap * k;
+          const cy = it.y + Math.sin(ang) * gap * k;
+          cands.push({ x: cx - it.w / 2, y: cy - it.h / 2, w: it.w, h: it.h });
+        }
+      }
+    }
+    const inside = (b: LabelBox) => b.x >= area.x && b.y >= area.y && b.x + b.w <= area.x + area.w && b.y + b.h <= area.y + area.h;
+    // Il proprio marcatore è già in `taken`: lo si ignora saltando la voce che coincide con il suo box.
+    const own = { x: it.x - it.r - 1, y: it.y - it.r - 1, w: 2 * it.r + 2, h: 2 * it.r + 2 };
+    const free = cands.find((c) => inside(c) && !taken.some((t) => !(t.x === own.x && t.y === own.y && t.w === own.w && t.h === own.h) && overlap(c, t)) && !overlap(c, own, 0));
+    if (free) {
+      placed.set(it.id, free);
+      taken.push(free);
+    }
+  }
+  return placed;
+}

@@ -6,20 +6,39 @@ Globo interattivo di Terra e Luna.
 - Confini, capitali, atmosfera e nubi
 - Satelliti LEO, MEO e GEO/HEO da TLE Celestrak, con riserva offline
 - Mari, crateri e siti Apollo
+- Sistema solare (v30): pianeti, sonde e punti di Lagrange, con scheda dei dati NASA
 - Zoom e rotazione che rallentano vicino alla superficie
 
 Interfaccia in italiano. I dati restano nel browser.
 La copia statica per GitHub Pages è in `docs/`: `index.html`, `style.css`, il bundle versionato `app-v<N>.js`
-(oggi `app-v27.js`), `sw.js` (cache `earthtrip-v<N>` più `earth-assets-v1` per texture e dati dei CDN), `manifest.json` e le icone.
+(oggi `app-v30.js`), `sw.js` (cache `earthtrip-v<N>` più `earth-assets-v1` per texture e dati dei CDN), `manifest.json` e le icone.
 
 ## Sviluppo e build
 
 - `npm run dev`: app di sviluppo (TanStack Start) su `http://localhost:8080`.
-- `npm run build:docs -- 27`: rigenera `docs/` con `vite.client.config.ts` (bundle IIFE + `style.css` estratto),
-  rinomina il bundle in `app-v27.js`, cancella i bundle precedenti, copia le icone della PWA da `public/` e aggiorna
+- `npm run build:docs -- 30`: rigenera `docs/` con `vite.client.config.ts` (bundle IIFE + `style.css` estratto),
+  rinomina il bundle in `app-v30.js`, cancella i bundle precedenti, copia le icone della PWA da `public/` e aggiorna
   `index.html` e `sw.js`. Script: `scripts/build-docs.mjs`.
 - `npm run lint`, `npm run typecheck`.
 - Le versioni sono descritte in `CHANGELOG.md`.
+
+## Sistema solare (v30)
+
+Si entra dal pulsante **Astro** del dock (nessuna voce nuova). Con Astro attivo compare la **barra Astro** sopra il dock con tre controlli:
+
+- **Scala vista**: Terra | Sistema solare. «Sistema solare» ferma la scena 3D (nessun rendering) e mostra una vista SVG dall'alto inclinata: Sole, otto orbite, fascia degli asteroidi, pianeti, sonde. Si sposta col trascinamento, si ingrandisce con rotella, pizzico o i pulsanti (+, −, «Inquadra tutto»). Spegnere Astro riporta alla vista Terra e toglie la barra.
+- **Missioni**: Terra | Sistema solare | Tutte. Filtro sull'**apogeo** ricavato dal TLE, `a·(1+e) − 6.371 km`: «Terra» tiene gli apogei ≤ 384.400 km (distanza media della Luna), «Sistema solare» quelli oltre, più le sonde interplanetarie e L1/L2, «Tutte» l'unione. Nella vista Sistema solare i satelliti terrestri collassano in un solo marcatore **Orbita terrestre**; quelli con apogeo oltre la Luna compaiono attorno alla Terra. Entrando nel Sistema solare il filtro è «Sistema solare»; tornando su Terra si riparte da «Tutte».
+- **Distanze**: Compressa | Reale. Compressa (predefinita) è logaritmica, `r = log10(1 + d/0,2 UA)`, normalizzata su Nettuno = 1 (Mercurio 0,22 · Venere 0,31 · Terra 0,36 · Marte 0,43 · Giove 0,66 · Saturno 0,77 · Urano 0,91); Reale è lineare (la Terra sta a 1/30 del raggio di Nettuno: si usa lo zoom). I diametri dei corpi non sono in scala. Gli oggetti oltre 1,2 volte Nettuno (Voyager, New Horizons in scala reale) si fermano sul bordo, con linea tratteggiata e distanza in UA («fuori scala»).
+
+**Scheda del pianeta**: è la stessa `.et-card` dei satelliti. Mostra distanza dalla Terra alla data simulata (astronomy-engine, con l'intervallo min–max), periodo orbitale, durata del giorno (solare e rotazione siderale), distanza dal Sole, asse, lune e tre curiosità. Sulla mappa, in stile Astro, l'asse inclinato e «Rotazione · …» (sul telefono e in orizzontale solo l'asse).
+
+**Fonti dei dati**
+- Pianeti: NASA NSSDC, *Planetary Fact Sheets* (https://nssdc.gsfc.nasa.gov/planetary/factsheet/): periodo orbitale, rotazione siderale, giorno solare, inclinazione dell'asse, distanze minima e massima dalla Terra, lune. Le fonti sono citate nei commenti di `src/earth/solar.ts`. Le posizioni alla data scelta sono calcolate con `astronomy-engine` (VSOP87), già dipendenza.
+- **Sonde** (Parker Solar Probe, Europa Clipper, Psyche, Lucy, New Horizons, Voyager 1 e 2): **effemeridi reali**, tabella NASA/JPL Horizons (vettori di stato eliocentrici, eclittica J2000) inclusa nel bundle in `src/earth/probe-ephemeris.ts`, 2025-01-01 … 2031-01-01 (passo da 2 a 30 giorni, interpolazione lineare). L'app **non chiama alcun servizio esterno**: la tabella si rigenera a mano con `node scripts/gen-probe-ephemeris.mjs` (API pubblica gratuita di Horizons, nessuna chiave). Fuori dal periodo coperto la posizione è *indicativa* (le rotte di fuga proseguono in linea retta; la scheda lo dice). Limiti noti: Horizons non restituisce Parker da fine nov 2026 ad aprile 2027, quel tratto è riempito ripetendo il giro di 88 giorni prima (indicativo); Psyche è coperta fino a feb 2029.
+- **L1 e L2** (SOHO, JWST): posizione *calcolata*, 1,5 milioni di km dalla Terra lungo la linea Sole–Terra; sullo schermo sono staccati dalla Terra di qualche pixel per leggerli.
+- Nessun dato personale, nessun servizio a pagamento.
+
+Test: `src/earth/solar.test.ts` (soglia dell'apogeo, scala logaritmica e reale, proiezione, posizioni delle sonde, L1/L2, etichette) e, fuori dal repo, gli e2e Playwright `v30.mjs` (barra, filtri, scheda, nessuna sovrapposizione a 1366×768, 390×844 e 844×390).
 
 ## Difendi la Terra
 

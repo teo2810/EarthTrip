@@ -3,6 +3,8 @@ import { Axis3d, Globe2, Map, Moon, Satellite, SlidersHorizontal, X } from "luci
 import { loadFlags, saveFlag, type EarthApi, type Flags, type Telemetry } from "@/earth/types";
 import { ACRONYMS, isSunSync, satInfo } from "@/earth/sat-info";
 import { BALANCE } from "@/earth/defense-balance";
+import { SolarView, type FarSat } from "@/components/solar-view";
+import type { MissionFilter, SolarScale } from "@/earth/solar";
 
 const EMPTY: Telemetry = {
   altKm: null,
@@ -44,6 +46,12 @@ export function EarthTrip() {
   const [utc, setUtc] = useState("--:--:--");
   const [local, setLocal] = useState("--:--:--");
   const [defenseActive, setDefenseActive] = useState(false);
+  // Barra Astro (v30): scala della vista, filtro missioni e scala delle distanze nel Sistema solare.
+  const [viewScale, setViewScale] = useState<"earth" | "solar">("earth");
+  const [missions, setMissions] = useState<MissionFilter>("all");
+  const [distScale, setDistScale] = useState<SolarScale>("log");
+  const [solarDate, setSolarDate] = useState(() => new Date());
+  const [satSummary, setSatSummary] = useState<{ near: number; far: FarSat[] }>({ near: 0, far: [] });
   const [tutorial, setTutorial] = useState(false);
   const overRef = useRef<HTMLDivElement>(null);
   const [gameOver, setGameOver] = useState<{
@@ -206,6 +214,46 @@ export function EarthTrip() {
     apiRef.current?.setTimeOffsetHours(hours);
   }, [hours]);
 
+  // Astro spento o «Difendi la Terra»: si torna alla vista Terra e ai valori di partenza della barra.
+  const astroBar = flags.astro && !defenseActive;
+  useEffect(() => {
+    if (flags.astro) return;
+    setViewScale("earth");
+    setMissions("all");
+    setDistScale("log");
+  }, [flags.astro]);
+  useEffect(() => {
+    if (defenseActive) setViewScale("earth");
+  }, [defenseActive]);
+  const solar = astroBar && viewScale === "solar";
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!api) return;
+    api.setSolar(solar);
+    api.setMissionFilter(flags.astro && !defenseActive ? missions : null);
+  }, [ready, solar, missions, flags.astro, defenseActive]);
+  useEffect(() => {
+    if (!solar) return;
+    const tick = () => {
+      setSolarDate(new Date(Date.now() + hours * 3_600_000));
+      const sum = apiRef.current?.satSummary();
+      if (sum) setSatSummary((o) => (o.near === sum.near && o.far.length === sum.far.length ? o : sum));
+    };
+    tick();
+    const id = window.setInterval(tick, 20_000);
+    return () => window.clearInterval(id);
+  }, [solar, hours, ready]);
+  function pickScale(next: "earth" | "solar") {
+    if (next === viewScale) return;
+    if (next === "solar") {
+      if (tel.surfaceLock) apiRef.current?.exitSurface();
+      setMissions("solar");
+    } else {
+      setMissions("all");
+    }
+    setViewScale(next);
+  }
+
   function toggle<K extends keyof Flags>(key: K) {
     // Solo chi tocca un interruttore salva le preferenze: gli altri seguono i default della versione.
     const next = { ...flagsRef.current, [key]: !flagsRef.current[key] };
@@ -224,7 +272,7 @@ export function EarthTrip() {
   const sel = tel.selection;
 
   return (
-    <main className={["et-root", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : "", placeBad ? "is-place-bad" : "", defenseActive && defenseState.turretPanel ? "is-tpanel" : ""].filter(Boolean).join(" ")}>
+    <main className={["et-root", solar ? "is-solar" : "", astroBar ? "has-astrobar" : "", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : "", placeBad ? "is-place-bad" : "", defenseActive && defenseState.turretPanel ? "is-tpanel" : ""].filter(Boolean).join(" ")}>
       <div ref={stageRef} className="et-stage" tabIndex={-1} />
       {!ready && !error ? <div className="et-boot">Sincronizzazione effemeridi</div> : null}
       {error ? (
@@ -345,6 +393,50 @@ export function EarthTrip() {
         </div>
       ) : null}
 
+      {solar ? (
+        <SolarView
+          date={solarDate}
+          missions={missions}
+          dist={distScale}
+          near={satSummary.near}
+          far={satSummary.far}
+          onEarthView={() => pickScale("earth")}
+        />
+      ) : null}
+      {astroBar ? (
+        <div className="et-astrobar" role="group" aria-label="Astro: vista e missioni">
+          <Seg
+            label="Scala vista"
+            value={viewScale}
+            onChange={pickScale}
+            options={[
+              { v: "earth", t: "Terra" },
+              { v: "solar", t: "Sistema solare" },
+            ]}
+          />
+          <Seg
+            label="Missioni"
+            value={missions}
+            onChange={setMissions}
+            options={[
+              { v: "earth", t: "Terra" },
+              { v: "solar", t: "Sistema solare" },
+              { v: "all", t: "Tutte" },
+            ]}
+            wide
+          />
+          <Seg
+            label="Distanze"
+            value={distScale}
+            onChange={setDistScale}
+            options={[
+              { v: "log", t: "Compressa" },
+              { v: "real", t: "Reale" },
+            ]}
+          />
+        </div>
+      ) : null}
+
       <p className="et-meta">
         <span>
           {tel.body === "moon" ? "Luna" : "Terra"}
@@ -358,7 +450,7 @@ export function EarthTrip() {
         </span>
       </p>
 
-      {sel && !tel.surfaceLock ? (
+      {sel && !tel.surfaceLock && !solar ? (
         <article className="et-card">
           <header>
             <div>
@@ -727,6 +819,21 @@ function SatFacts({ sel }: { sel: SatSel }) {
         </div>
       ) : null}
     </dl>
+  );
+}
+
+function Seg<T extends string>({ label, value, onChange, options, wide }: { label: string; value: T; onChange: (v: T) => void; options: { v: T; t: string }[]; wide?: boolean }) {
+  return (
+    <div className={wide ? "et-grp is-wide" : "et-grp"} role="group" aria-label={label}>
+      <small>{label}</small>
+      <div className="et-seg">
+        {options.map((o) => (
+          <button key={o.v} type="button" className={value === o.v ? "is-on" : ""} aria-pressed={value === o.v} onClick={() => onChange(o.v)}>
+            {o.t}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -1685,7 +1792,7 @@ const TUTORIAL_STEPS = [
   },
   {
     title: "Il dock in basso",
-    body: "ISS e Luna ti portano lì in volo, Globale torna alla vista intera, Superficie scende sulla mappa, Astro mostra assi e orbite, Pannello apre livelli, satelliti e ora simulata.",
+    body: "ISS e Luna ti portano lì in volo, Globale torna alla vista intera, Superficie scende sulla mappa, Astro mostra assi e orbite e apre il Sistema solare, Pannello apre livelli, satelliti e ora simulata.",
   },
   {
     title: "Difendi la Terra",
