@@ -14,7 +14,7 @@ import {
   distanceFromEarthAu,
   drawRadius,
   earthDistanceMkm,
-  fitRadius,
+  fitRadii,
   fmtDuration,
   fmtOrbitPeriod,
   helioState,
@@ -110,7 +110,7 @@ test("oggetti oltre il bordo restano sul bordo e sono segnati fuori scala", () =
 });
 
 test("proiezione: andata e ritorno, inclinazione, zoom e spostamento", () => {
-  const v: SolarView = { cx: 400, cy: 300, R: 200, squash: 0.64, k: 1, panX: 0, panY: 0 };
+  const v: SolarView = { cx: 400, cy: 300, Rx: 200, Ry: 128, k: 1, panX: 0, panY: 0 };
   const c = projectPolar(0, 0, v);
   assert.deepEqual(c, { x: 400, y: 300 });
   const east = projectPolar(0, 1, v);
@@ -125,12 +125,21 @@ test("proiezione: andata e ritorno, inclinazione, zoom e spostamento", () => {
   }
 });
 
-test("fitRadius: il sistema sta nel rettangolo libero a qualunque forma", () => {
-  for (const [w, h] of [[1366, 440], [368, 200], [480, 140], [300, 600]]) {
-    const R = fitRadius(w, h, 0.64);
-    assert.ok(R * 1.3 <= w / 2 + 1e-9);
-    assert.ok(R * 1.3 * 0.64 <= h / 2 + 1e-9 || R === 24);
+test("fitRadii: il sistema sta nel rettangolo libero; in un'area larga e bassa si allarga in orizzontale", () => {
+  for (const [w, h] of [[1366, 440], [368, 200], [480, 140], [300, 600], [820, 150]]) {
+    const { Rx, Ry } = fitRadii(w, h);
+    assert.ok(Rx * 1.3 <= w / 2 + 1e-9, `Rx ${Rx} w ${w}`);
+    assert.ok(Ry * 1.3 <= h / 2 + 1e-9 || Ry === 15, `Ry ${Ry} h ${h}`);
+    const ratio = Ry / Rx;
+    assert.ok(ratio >= 0.3 - 1e-9 && ratio <= 0.64 + 1e-9, `rapporto ${ratio}`);
   }
+  // telefono in orizzontale: il sistema usa la larghezza, non resta un nodo
+  const land = fitRadii(820, 150);
+  const square = fitRadii(230, 150);
+  assert.ok(land.Rx > square.Rx * 1.3, `${land.Rx} vs ${square.Rx}`);
+  // area alta: inclinazione del mockup 0,64
+  const tall = fitRadii(368, 400);
+  assert.ok(Math.abs(tall.Ry / tall.Rx - 0.64) < 1e-9);
 });
 
 /* ------------------------------------------------------------------ pianeti */
@@ -225,9 +234,10 @@ test("elenco sonde: ogni sonda ha dati e ogni tabella una sonda", () => {
 test("etichette: nessuna sovrapposizione né uscita dall'area, le meno importanti cadono", () => {
   const area: LabelBox = { x: 0, y: 0, w: 300, h: 160 };
   const items = Array.from({ length: 14 }, (_, i) => ({ id: `i${i}`, x: 150 + (i % 3) * 7, y: 80 + (i % 4) * 5, r: 5, w: 70, h: 17, prio: 100 - i }));
-  const out = placeLabels(items, area, []);
+  const out = placeLabels(items, area);
   const boxes = [...out.values()];
-  assert.ok(boxes.length > 0 && boxes.length < items.length);
+  assert.ok(boxes.length > 0);
+  // con le posizioni lontane quasi tutte trovano posto; se non c'è spazio (ostacolo pieno) nessuna
   for (const b of boxes) assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= 300 && b.y + b.h <= 160);
   for (let i = 0; i < boxes.length; i += 1)
     for (let j = i + 1; j < boxes.length; j += 1) {
@@ -236,6 +246,31 @@ test("etichette: nessuna sovrapposizione né uscita dall'area, le meno important
       assert.ok(!(a.x < c.x + c.w && a.x + a.w > c.x && a.y < c.y + c.h && a.y + a.h > c.y), "etichette sovrapposte");
     }
   assert.ok(out.has("i0"), "la più importante ha sempre posto");
-  const blocked = placeLabels([{ id: "a", x: 50, y: 50, r: 4, w: 60, h: 16, prio: 1 }], area, [{ x: 0, y: 0, w: 300, h: 160 }]);
+  const blocked = placeLabels([{ id: "a", x: 50, y: 50, r: 4, w: 60, h: 16, prio: 1 }], area, { obstacles: [{ x: 0, y: 0, w: 300, h: 160 }] });
   assert.equal(blocked.size, 0);
+});
+
+test("etichette: a parità di distanza preferiscono il lato senza tratti di orbita", () => {
+  const area: LabelBox = { x: 0, y: 0, w: 400, h: 300 };
+  const item = { id: "a", x: 200, y: 150, r: 5, w: 50, h: 16, prio: 10 };
+  const plain = placeLabels([item], area, {}).get("a")!;
+  // tratto d'orbita verticale che attraversa la posizione scelta senza orbite
+  const x = plain.x + plain.w / 2;
+  const seg = [{ x, y: plain.y - 30 }, { x, y: plain.y + plain.h + 30 }];
+  const moved = placeLabels([item], area, { lines: [seg] }).get("a")!;
+  assert.ok(moved, "etichetta piazzata");
+  const hit = moved.x < x + 1 && moved.x + moved.w > x - 1 && moved.y < plain.y + plain.h + 30 && moved.y + moved.h > plain.y - 30;
+  assert.ok(!hit, "l'etichetta si sposta dal tratto d'orbita");
+  // resta comunque vicina al marcatore: niente richiami lunghi
+  const dist = Math.hypot(moved.x + moved.w / 2 - 200, moved.y + moved.h / 2 - 150);
+  assert.ok(dist < 60, `vicina al marcatore (${dist.toFixed(1)})`);
+});
+
+test("etichette: un'orbita attorno al marcatore non le spinge lontano (orbita ammessa, testo con alone)", () => {
+  const area: LabelBox = { x: 0, y: 0, w: 400, h: 300 };
+  const orbit = Array.from({ length: 73 }, (_, i) => ({ x: 200 + 22 * Math.cos((i * 5 * Math.PI) / 180), y: 150 + 22 * Math.sin((i * 5 * Math.PI) / 180) }));
+  const b = placeLabels([{ id: "a", x: 200, y: 150, r: 5, w: 50, h: 16, prio: 10 }], area, { lines: [orbit] }).get("a")!;
+  assert.ok(b, "etichetta piazzata");
+  const dist = Math.hypot(b.x + b.w / 2 - 200, b.y + b.h / 2 - 150);
+  assert.ok(dist < 40, `vicina al marcatore (${dist.toFixed(1)})`);
 });

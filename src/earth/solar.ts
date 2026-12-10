@@ -80,12 +80,12 @@ export function unscaleRadius(f: number, mode: SolarScale): number {
 }
 
 export type SolarView = {
-  /** Centro del Sole sullo schermo e raggio di Nettuno in pixel, a zoom 1. */
+  /** Centro del Sole sullo schermo. */
   cx: number;
   cy: number;
-  R: number;
-  /** Schiacciamento verticale (vista inclinata sul piano dell'eclittica). */
-  squash: number;
+  /** Pixel per unità normalizzata f, in orizzontale (Rx) e in verticale (Ry): diversi quando l'area è larga e bassa. */
+  Rx: number;
+  Ry: number;
   /** Zoom e spostamento. */
   k: number;
   panX: number;
@@ -96,15 +96,15 @@ export type SolarView = {
 export function projectPolar(lonDeg: number, f: number, v: SolarView): { x: number; y: number } {
   const t = (-lonDeg * Math.PI) / 180;
   return {
-    x: v.cx + v.panX + v.k * v.R * f * Math.cos(t),
-    y: v.cy + v.panY + v.k * v.R * f * v.squash * Math.sin(t),
+    x: v.cx + v.panX + v.k * v.Rx * f * Math.cos(t),
+    y: v.cy + v.panY + v.k * v.Ry * f * Math.sin(t),
   };
 }
 
 /** Inversa di projectPolar. */
 export function unprojectPolar(x: number, y: number, v: SolarView): { lonDeg: number; f: number } {
-  const dx = (x - v.cx - v.panX) / (v.k * v.R);
-  const dy = (y - v.cy - v.panY) / (v.k * v.R * v.squash);
+  const dx = (x - v.cx - v.panX) / (v.k * v.Rx);
+  const dy = (y - v.cy - v.panY) / (v.k * v.Ry);
   const f = Math.hypot(dx, dy);
   const lon = (-Math.atan2(dy, dx) * 180) / Math.PI;
   return { lonDeg: ((lon % 360) + 360) % 360, f };
@@ -113,11 +113,24 @@ export function unprojectPolar(x: number, y: number, v: SolarView): { lonDeg: nu
 /** Raggio massimo dell'inquadratura intera: Nettuno più il bordo dei corpi fuori scala e le etichette. */
 export const FIT_OUT = 1.3;
 
-/** R che fa stare tutto il sistema nel rettangolo libero (larghezza w, altezza h). */
-export function fitRadius(w: number, h: number, squash: number, margin = 14): number {
-  const rx = (w / 2 - margin) / FIT_OUT;
-  const ry = (h / 2 - margin) / (FIT_OUT * squash);
-  return Math.max(24, Math.min(rx, ry));
+/** Vista inclinata: il rapporto verticale/orizzontale delle orbite sta tra questi due valori. */
+export const SQUASH_MIN = 0.3;
+export const SQUASH_MAX = 0.64;
+
+/**
+ * Raggi (pixel per unità normalizzata f = 1, cioè Nettuno) che fanno stare tutto il sistema nel rettangolo libero.
+ * In un'area larga e bassa le orbite si allargano in orizzontale (fino a SQUASH_MIN) invece di restare un nodo piccolo.
+ */
+export function fitRadii(w: number, h: number, margin = 14, squashMin = SQUASH_MIN): { Rx: number; Ry: number } {
+  const maxRx = Math.max(24, (w / 2 - margin) / FIT_OUT);
+  const maxRy = Math.max(12, (h / 2 - margin) / FIT_OUT);
+  // Prima il raggio che rispetta l'inclinazione del mockup (0,64) senza uscire dall'area.
+  const base = Math.min(maxRx, maxRy / SQUASH_MAX);
+  let Rx = base;
+  const Ry = base * SQUASH_MAX;
+  // Poi, se avanza larghezza, si allarga in orizzontale senza scendere sotto SQUASH_MIN.
+  if (base < maxRx) Rx = Math.min(maxRx, Ry / squashMin);
+  return { Rx: Math.max(24, Rx), Ry: Math.max(15, Ry) };
 }
 
 /* ---------------------------------------------------------------- pianeti (NASA NSSDC) */
@@ -440,56 +453,107 @@ export type LabelItem = {
   far?: boolean;
 };
 
-const overlap = (a: LabelBox, b: LabelBox, pad = 2) =>
+const overlap = (a: LabelBox, b: LabelBox, pad = 3) =>
   a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
 
-/**
- * Sceglie per ogni etichetta una posizione attorno al marcatore che non tocchi le altre etichette,
- * i marcatori e i corpi d'ostacolo, e che stia nell'area. Restituisce solo quelle che hanno trovato posto.
- */
-export function placeLabels(
-  items: LabelItem[],
-  area: LabelBox,
-  obstacles: LabelBox[] = [],
-): Map<string, LabelBox> {
-  const placed = new Map<string, LabelBox>();
-  const taken: LabelBox[] = [...obstacles];
-  for (const it of items) taken.push({ x: it.x - it.r - 1, y: it.y - it.r - 1, w: 2 * it.r + 2, h: 2 * it.r + 2 });
-  const sorted = [...items].sort((a, b) => b.prio - a.prio);
-  for (const it of sorted) {
-    const gap = it.r + 4;
-    const cands: LabelBox[] = [
-      { x: it.x + gap, y: it.y - it.h / 2, w: it.w, h: it.h },
-      { x: it.x - gap - it.w, y: it.y - it.h / 2, w: it.w, h: it.h },
-      { x: it.x - it.w / 2, y: it.y - gap - it.h, w: it.w, h: it.h },
-      { x: it.x - it.w / 2, y: it.y + gap, w: it.w, h: it.h },
-      { x: it.x + gap * 0.7, y: it.y - gap * 0.7 - it.h, w: it.w, h: it.h },
-      { x: it.x - gap * 0.7 - it.w, y: it.y - gap * 0.7 - it.h, w: it.w, h: it.h },
-      { x: it.x + gap * 0.7, y: it.y + gap * 0.7, w: it.w, h: it.h },
-      { x: it.x - gap * 0.7 - it.w, y: it.y + gap * 0.7, w: it.w, h: it.h },
-      { x: it.x + gap, y: it.y - it.h * 1.6, w: it.w, h: it.h },
-      { x: it.x + gap, y: it.y + it.h * 0.6, w: it.w, h: it.h },
-      { x: it.x - gap - it.w, y: it.y - it.h * 1.6, w: it.w, h: it.h },
-      { x: it.x - gap - it.w, y: it.y + it.h * 0.6, w: it.w, h: it.h },
-    ];
-    if (it.far) {
-      for (const k of [1.7, 2.6, 3.6]) {
-        for (let a = 0; a < 360; a += 30) {
-          const ang = (a * Math.PI) / 180;
-          const cx = it.x + Math.cos(ang) * gap * k;
-          const cy = it.y + Math.sin(ang) * gap * k;
-          cands.push({ x: cx - it.w / 2, y: cy - it.h / 2, w: it.w, h: it.h });
-        }
+export type PlacedLabel = LabelBox & {
+  /** Punto da cui parte l'eventuale linea di richiamo (bordo del marcatore verso l'etichetta). */
+  leader: { x1: number; y1: number; x2: number; y2: number } | null;
+};
+
+export type LabelOptions = {
+  /** Tratti delle orbite: le etichette li evitano, così non ci si appoggiano sopra. */
+  lines?: { x: number; y: number }[][];
+  /** Rettangoli da non coprire (interfaccia, fascia dei comandi). */
+  obstacles?: LabelBox[];
+  /** Distanza massima, dal bordo del marcatore, delle posizioni «lontane» con linea di richiamo. */
+  farMax?: number;
+};
+
+
+/** Lunghezza dei tratti di orbita dentro il rettangolo (campionamento), in pixel. */
+function lineLengthInBox(lines: { x: number; y: number }[][], b: LabelBox, pad = 1.5): number {
+  const bx0 = b.x - pad;
+  const by0 = b.y - pad;
+  const bx1 = b.x + b.w + pad;
+  const by1 = b.y + b.h + pad;
+  let total = 0;
+  for (const line of lines) {
+    for (let i = 1; i < line.length; i += 1) {
+      const p = line[i - 1];
+      const q = line[i];
+      if (Math.max(p.x, q.x) < bx0 || Math.min(p.x, q.x) > bx1 || Math.max(p.y, q.y) < by0 || Math.min(p.y, q.y) > by1) continue;
+      const n = 6;
+      for (let j = 0; j < n; j += 1) {
+        const t = (j + 0.5) / n;
+        const x = p.x + (q.x - p.x) * t;
+        const y = p.y + (q.y - p.y) * t;
+        if (x >= bx0 && x <= bx1 && y >= by0 && y <= by1) total += Math.hypot(q.x - p.x, q.y - p.y) / n;
       }
     }
-    const inside = (b: LabelBox) => b.x >= area.x && b.y >= area.y && b.x + b.w <= area.x + area.w && b.y + b.h <= area.y + area.h;
-    // Il proprio marcatore è già in `taken`: lo si ignora saltando la voce che coincide con il suo box.
-    const own = { x: it.x - it.r - 1, y: it.y - it.r - 1, w: 2 * it.r + 2, h: 2 * it.r + 2 };
-    const free = cands.find((c) => inside(c) && !taken.some((t) => !(t.x === own.x && t.y === own.y && t.w === own.w && t.h === own.h) && overlap(c, t)) && !overlap(c, own, 0));
-    if (free) {
-      placed.set(it.id, free);
-      taken.push(free);
+  }
+  return total;
+}
+
+/**
+ * Sceglie per ogni etichetta (dalla più importante) la posizione attorno al marcatore con il costo più basso.
+ * Vincoli rigidi: dentro l'area, mai sopra un'altra etichetta, un marcatore o un ostacolo.
+ * Costi: distanza dal marcatore, tratti di orbita sotto il testo (peso alto), preferenza per destra/sinistra/sopra/sotto.
+ * Se vicino non c'è posto si va più lontano con una linea di richiamo; se non c'è posto affatto l'etichetta si nasconde.
+ */
+export function placeLabels(items: LabelItem[], area: LabelBox, opts: LabelOptions = {}): Map<string, PlacedLabel> {
+  const obstacles = opts.obstacles ?? [];
+  const lines = opts.lines ?? [];
+  const farMax = opts.farMax ?? 64;
+  const placed = new Map<string, PlacedLabel>();
+  const taken: LabelBox[] = [...obstacles];
+  taken.push(...items.map((it) => ({ x: it.x - it.r - 3, y: it.y - it.r - 3, w: 2 * it.r + 6, h: 2 * it.r + 6 })));
+  const sorted = [...items].sort((a, b) => b.prio - a.prio);
+  const inside = (b: LabelBox) => b.x >= area.x && b.y >= area.y && b.x + b.w <= area.x + area.w && b.y + b.h <= area.y + area.h;
+
+  for (const it of sorted) {
+    const own = { x: it.x - it.r - 3, y: it.y - it.r - 3, w: 2 * it.r + 6, h: 2 * it.r + 6 };
+    const isOwn = (t: LabelBox) => t.x === own.x && t.y === own.y && t.w === own.w && t.h === own.h;
+    const free = (c: LabelBox) => inside(c) && !overlap(c, own, 0) && !taken.some((t) => !isOwn(t) && overlap(c, t));
+    const maxD = it.far ? Math.max(farMax, 110) : farMax;
+    let best: { box: LabelBox; cost: number; d: number } | null = null;
+    for (let d = 3; d <= maxD; d += d < 16 ? 3 : 6) {
+      const g = it.r + d;
+      for (let a = 0; a < 360; a += 15) {
+        const ang = (a * Math.PI) / 180;
+        const ux = Math.cos(ang);
+        const uy = Math.sin(ang);
+        const half = (Math.abs(ux) * it.w) / 2 + (Math.abs(uy) * it.h) / 2;
+        const cx = it.x + ux * (g + half);
+        const cy = it.y + uy * (g + half);
+        const c = { x: cx - it.w / 2, y: cy - it.h / 2, w: it.w, h: it.h };
+        if (!free(c)) continue;
+        // preferenza di direzione: destra (0°) e sinistra, poi sopra e sotto, poi le diagonali
+        const cardinal = a % 90 === 0 ? (a === 0 || a === 180 ? 0 : 2) : a % 45 === 0 ? 4 : 6;
+        const cost = d * 2.2 + cardinal + lineLengthInBox(lines, c) * 0.7;
+        if (!best || cost < best.cost - 1e-9) best = { box: c, cost, d };
+      }
+      // appena una corona ha una posizione libera e senza orbite, non serve andare più lontano… salvo che la successiva migliori
+      if (best && best.d <= d - 12 && d > 16) break;
     }
+    if (!best) continue;
+    let leader: PlacedLabel["leader"] = null;
+    if (best.d >= 16) {
+      const c = best.box;
+      const cx = c.x + c.w / 2;
+      const cy = c.y + c.h / 2;
+      let vx = cx - it.x;
+      let vy = cy - it.y;
+      const len = Math.hypot(vx, vy) || 1;
+      vx /= len;
+      vy /= len;
+      const ex = Math.abs(vx) > 1e-6 ? c.w / 2 / Math.abs(vx) : Infinity;
+      const ey = Math.abs(vy) > 1e-6 ? c.h / 2 / Math.abs(vy) : Infinity;
+      const e = Math.min(ex, ey);
+      leader = { x1: it.x + vx * (it.r + 2), y1: it.y + vy * (it.r + 2), x2: cx - vx * (e + 2), y2: cy - vy * (e + 2) };
+    }
+    placed.set(it.id, { ...best.box, leader });
+    taken.push(best.box);
   }
   return placed;
 }

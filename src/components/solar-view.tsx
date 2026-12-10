@@ -14,7 +14,7 @@ import {
   PROBES,
   drawRadius,
   earthDistanceMkm,
-  fitRadius,
+  fitRadii,
   fmtAu,
   fmtDuration,
   fmtMkm,
@@ -51,7 +51,6 @@ type Sel = { kind: "planet"; id: Planet["id"] } | { kind: "probe"; id: Probe["id
 
 type Rect = { x0: number; y0: number; x1: number; y1: number };
 
-const SQUASH = 0.64;
 const PROBE_KIND: Record<string, Probe["kind"]> = Object.fromEntries(PROBES.map((p) => [p.id, p.kind]));
 /** Zoom e spostamento. Con `focus` il corpo inquadrato resta al centro anche se l'area libera cambia (scheda che si apre). */
 type Zoom = { k: number; panX: number; panY: number; focus: { f: number; lon: number } | null; autoK: boolean };
@@ -64,27 +63,46 @@ const ordinal = (n: number) => `${n}°`;
 /** Parti dell'interfaccia che stanno sopra la scena: il rettangolo libero è ciò che resta. */
 const OBSTACLES = [".et-dock", ".et-top", ".et-astrobar", ".et-def-toggle", ".et-sol-card"];
 
-function measureFree(stage: HTMLElement): Rect {
+function measureFree(stage: HTMLElement, obstacles: string[] = OBSTACLES): Rect {
   const sr = stage.getBoundingClientRect();
-  let r: Rect = { x0: 0, y0: 0, x1: sr.width, y1: sr.height };
+  const full: Rect = { x0: 0, y0: 0, x1: sr.width, y1: sr.height };
   const pad = 8;
-  for (const sel of OBSTACLES) {
+  const obs: Rect[] = [];
+  for (const sel of obstacles) {
     const el = document.querySelector(sel) as HTMLElement | null;
     if (!el) continue;
     const b = el.getBoundingClientRect();
     if (b.width < 2 || b.height < 2 || getComputedStyle(el).visibility === "hidden") continue;
     const o = { x0: b.left - sr.left - pad, y0: b.top - sr.top - pad, x1: b.right - sr.left + pad, y1: b.bottom - sr.top + pad };
-    if (o.x1 <= r.x0 || o.x0 >= r.x1 || o.y1 <= r.y0 || o.y0 >= r.y1) continue;
-    const cuts: Rect[] = [
-      { ...r, y1: Math.min(r.y1, o.y0) },
-      { ...r, y0: Math.max(r.y0, o.y1) },
-      { ...r, x1: Math.min(r.x1, o.x0) },
-      { ...r, x0: Math.max(r.x0, o.x1) },
-    ];
-    const area = (c: Rect) => Math.max(0, c.x1 - c.x0) * Math.max(0, c.y1 - c.y0);
-    r = cuts.reduce((best, c) => (area(c) > area(best) ? c : best));
+    if (o.x1 <= 0 || o.x0 >= sr.width || o.y1 <= 0 || o.y0 >= sr.height) continue;
+    obs.push(o);
   }
-  return r;
+  // Rettangolo libero più grande: si provano tutte le combinazioni di bordi dati dagli ostacoli (sono pochi).
+  const xs = [...new Set([full.x0, full.x1, ...obs.flatMap((o) => [o.x0, o.x1]).filter((x) => x > full.x0 && x < full.x1)])].sort((a, b) => a - b);
+  const ys = [...new Set([full.y0, full.y1, ...obs.flatMap((o) => [o.y0, o.y1]).filter((y) => y > full.y0 && y < full.y1)])].sort((a, b) => a - b);
+  let best = full;
+  let bestArea = -1;
+  // Si sceglie il rettangolo in cui il sistema disegnato è più grande (non solo l'area del rettangolo):
+  // così una finestra bassa ma larga non perde la larghezza per un ostacolo in un angolo.
+  const squashMin = sr.height > 0 && sr.height <= 500 ? 0.3 : 0.64;
+  const score = (c: Rect) => {
+    const { Rx, Ry } = fitRadii(c.x1 - c.x0, c.y1 - c.y0 - 46, 14, squashMin);
+    return Rx * Ry;
+  };
+  for (let i = 0; i < xs.length; i += 1)
+    for (let j = i + 1; j < xs.length; j += 1)
+      for (let k = 0; k < ys.length; k += 1)
+        for (let l = k + 1; l < ys.length; l += 1) {
+          const c = { x0: xs[i], x1: xs[j], y0: ys[k], y1: ys[l] };
+          if (obs.some((o) => o.x0 < c.x1 && o.x1 > c.x0 && o.y0 < c.y1 && o.y1 > c.y0)) continue;
+          // a parità di dimensione del sistema vince il rettangolo più largo (scena centrata)
+          const area = score(c) * 1e6 + (c.x1 - c.x0);
+          if (area > bestArea) {
+            bestArea = area;
+            best = c;
+          }
+        }
+  return best;
 }
 
 export function SolarView({ date, missions, dist, near, far, onEarthView }: Props) {
@@ -92,6 +110,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [free, setFree] = useState<Rect>({ x0: 0, y0: 0, x1: 0, y1: 0 });
   const [strip, setStrip] = useState(46);
+  /** Comandi sovrapposti alla scena (pulsante Difendi, zoom): le etichette non ci passano sotto. */
+  const [uiObs, setUiObs] = useState<LabelBox[]>([]);
   const [selRaw, setSel] = useState<Sel | null>(null);
   const [zoom, setZoom] = useState<Zoom>(WHOLE);
   const dragRef = useRef({ moved: false });
@@ -124,19 +144,36 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
     const measure = () => {
       const sr = stage.getBoundingClientRect();
       setSize((s) => (Math.round(s.w) === Math.round(sr.width) && Math.round(s.h) === Math.round(sr.height) ? s : { w: sr.width, h: sr.height }));
-      const f = measureFree(stage);
+      const low = stage.getBoundingClientRect().height <= 500;
+      const f = measureFree(stage, low ? OBSTACLES.filter((o) => o !== ".et-def-toggle") : OBSTACLES);
       setFree((o) =>
         Math.abs(o.x0 - f.x0) < 1 && Math.abs(o.y0 - f.y0) < 1 && Math.abs(o.x1 - f.x1) < 1 && Math.abs(o.y1 - f.y1) < 1 ? o : f,
       );
       // Fascia in basso per didascalia e comandi di zoom: la scena non ci entra.
       const z = stage.querySelector(".et-sol-zoom") as HTMLElement | null;
       setStrip((o) => {
-        const n = z ? Math.round(z.getBoundingClientRect().height) + 8 : 46;
+        const n = low ? 0 : z ? Math.round(z.getBoundingClientRect().height) + 8 : 46;
         return o === n ? o : n;
       });
     };
+    const measureUi = () => {
+      const sr = stage.getBoundingClientRect();
+      const boxes: LabelBox[] = [];
+      for (const q of [".et-def-toggle", ".et-sol-zoom", ".et-sol-caption"]) {
+        const el = document.querySelector(q) as HTMLElement | null;
+        if (!el || getComputedStyle(el).display === "none" || getComputedStyle(el).visibility === "hidden") continue;
+        const b = el.getBoundingClientRect();
+        if (b.width < 2) continue;
+        boxes.push({ x: Math.round(b.left - sr.left) - 3, y: Math.round(b.top - sr.top) - 3, w: Math.round(b.width) + 6, h: Math.round(b.height) + 6 });
+      }
+      setUiObs((o) => (JSON.stringify(o) === JSON.stringify(boxes) ? o : boxes));
+    };
     measure();
-    const ro = new ResizeObserver(measure);
+    measureUi();
+    const ro = new ResizeObserver(() => {
+      measure();
+      measureUi();
+    });
     ro.observe(stage);
     for (const s of OBSTACLES) {
       const el = document.querySelector(s);
@@ -155,21 +192,23 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
   const dayKey = Math.floor(date.getTime() / 86_400_000);
   const paths = useMemo(() => PLANETS.map((p) => orbitPath(p, new Date(dayKey * 86_400_000 + 43_200_000), 120)), [dayKey]);
 
+  // Solo le finestre basse (telefono in orizzontale) allargano le orbite; desktop e telefono verticale restano all'inclinazione 0,64.
+  const squashMin = size.h > 0 && size.h <= 500 ? 0.3 : 0.64;
   const fw = Math.max(0, free.x1 - free.x0);
   const fh = Math.max(0, free.y1 - free.y0 - strip);
-  const R = fitRadius(fw, fh, SQUASH);
+  const { Rx, Ry } = fitRadii(fw, fh, 14, squashMin);
   const kMax = dist === "real" ? 60 : 10;
   const kMin = 0.6;
-  const focusK = (f: number) => Math.min(kMax, Math.max(1.2, (0.38 * Math.min(fw, fh / SQUASH)) / (R * Math.max(f, 0.02))));
+  const focusK = (f: number) => Math.min(kMax, Math.max(1.2, (0.38 * Math.min(fw, fh * (Rx / Ry))) / (Rx * Math.max(f, 0.02))));
   const kNow = zoom.focus && zoom.autoK ? focusK(zoom.focus.f) : zoom.k;
   const panNow = zoom.focus
-    ? { x: -kNow * R * zoom.focus.f * Math.cos((-zoom.focus.lon * Math.PI) / 180), y: -kNow * R * zoom.focus.f * SQUASH * Math.sin((-zoom.focus.lon * Math.PI) / 180) }
+    ? { x: -kNow * Rx * zoom.focus.f * Math.cos((-zoom.focus.lon * Math.PI) / 180), y: -kNow * Ry * zoom.focus.f * Math.sin((-zoom.focus.lon * Math.PI) / 180) }
     : { x: zoom.panX, y: zoom.panY };
   const view: View = {
     cx: free.x0 + fw / 2,
     cy: free.y0 + fh / 2,
-    R,
-    squash: SQUASH,
+    Rx,
+    Ry,
     k: kNow,
     panX: panNow.x,
     panY: panNow.y,
@@ -267,7 +306,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
   }
 
   // Etichette: larghezza stimata da font monospace.
-  const cw = (n: number, upper: boolean) => n * fs * (upper ? 0.68 : 0.62);
+  // Stima prudente della larghezza (il testo vero può essere un po' più largo: alone di 3 px e spaziatura).
+  const cw = (n: number, upper: boolean) => n * fs * (upper ? 0.76 : 0.7) + 3;
   const items: LabelItem[] = markers.map((m) => ({
     id: m.id,
     x: m.x,
@@ -288,12 +328,22 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
     const lw = Math.max(...astroLines.map((l) => cw(l.length, false))) + 4;
     items.push({ id: "astro", x: selXY.x, y: selXY.y, r: selPlanet.markerR * mr + 6, w: lw, h: astroLines.length * (fs + 3) + 2, prio: 120, far: true });
   }
-  const sunBox: LabelBox = { x: sun.x - 6 * mr - 22, y: sun.y + 6 * mr + 8, w: 44, h: fs + 4 };
+  // Il Sole è un marcatore come gli altri: la sua etichetta passa dallo stesso algoritmo (e non finisce nel bagliore).
+  const sunR = compact ? 7 : 10;
+  items.push({ id: "sun", x: sun.x, y: sun.y, r: sunR * 1.7, w: cw(4, true) + 4, h: fs + 5, prio: 70 });
+  // Tratti delle orbite e della fascia, proiettati: le etichette li evitano.
+  const lines: { x: number; y: number }[][] = paths.map((path) => path.map((q) => projectPolar(q.lonDeg, scaleRadius(q.rAu, dist), view)));
+  lines.push(Array.from({ length: 73 }, (_, i) => projectPolar(i * 5, scaleRadius(2.7, dist), view)));
   const area: LabelBox = { x: free.x0 + 2, y: free.y0 + 2, w: Math.max(0, fw - 4), h: Math.max(0, fh - 4) };
+  const itemsKey = JSON.stringify(items.map((i) => [i.id, Math.round(i.x), Math.round(i.y), i.w, Math.round(i.r)]));
+  const linesKey = JSON.stringify(lines.map((l) => l.filter((_, i) => i % 3 === 0).map((q) => [Math.round(q.x), Math.round(q.y)])));
+  const uiKey = JSON.stringify(uiObs);
+  const farMax = compact || fh < 230 ? 40 : 64;
   const placed = useMemo(
-    () => placeLabels(items, area, [sunBox]),
+    () => placeLabels(items, area, { lines, obstacles: uiObs, farMax }),
+    // Le chiavi riassumono posizioni e dimensioni: si ricalcola solo quando cambiano.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(items.map((i) => [i.id, Math.round(i.x), Math.round(i.y), i.w, Math.round(i.r)])), area.x, area.y, area.w, area.h, sunBox.x, sunBox.y],
+    [itemsKey, linesKey, uiKey, area.x, area.y, area.w, area.h, farMax],
   );
 
   /* ---------------------------------------------------------------- interazione */
@@ -397,9 +447,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
       .join("");
   // Fascia principale degli asteroidi: tra 2,2 e 3,2 UA, al centro 2,7 UA.
   const beltPts = Array.from({ length: 73 }, (_, i) => ({ lonDeg: i * 5, rAu: 2.7 }));
-  const beltWidth = Math.max(4, Math.abs(scaleRadius(3.2, dist) - scaleRadius(2.2, dist)) * view.k * R * 0.9);
+  const beltWidth = Math.max(4, Math.abs(scaleRadius(3.2, dist) - scaleRadius(2.2, dist)) * view.k * Ry * 0.9);
 
-  const sunR = (compact ? 7 : 10) * 1;
   const tilt = selPlanet ? (selPlanet.obliquityDeg * Math.PI) / 180 : 0;
   const axisLen = selPlanet ? selPlanet.markerR * mr + 13 : 0;
   const caption = `${compact ? "" : "Sistema solare · "}scala ${dist === "log" ? "compressa (log)" : "reale"} · Sole al centro`;
@@ -445,11 +494,6 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
         ))}
         <circle cx={sun.x} cy={sun.y} r={sunR * 3.2} fill="url(#et-sol-glow)" />
         <circle cx={sun.x} cy={sun.y} r={sunR} fill="#ffc857" />
-        {sunBox.x >= area.x && sunBox.y + sunBox.h <= area.y + area.h && sunBox.x + sunBox.w <= area.x + area.w ? (
-          <text className="et-sol-plabel" x={sunBox.x + 2} y={sunBox.y + fs} fontSize={fs}>
-            Sole
-          </text>
-        ) : null}
 
         {PLANETS.map((p) => {
           const xy = planetPos.get(p.id)!;
@@ -492,6 +536,20 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
             />
           ))}
 
+        {[...placed.entries()].map(([id, b]) =>
+          b.leader ? <line key={`ld-${id}`} className={`et-sol-leader${id.startsWith("p-") || id === "sun" ? " is-planet" : ""}`} x1={b.leader.x1} y1={b.leader.y1} x2={b.leader.x2} y2={b.leader.y2} /> : null,
+        )}
+        {placed.get("sun") ? (
+          <text
+            className="et-sol-plabel"
+            x={placed.get("sun")!.x + 2}
+            y={placed.get("sun")!.y + placed.get("sun")!.h - 4}
+            fontSize={fs}
+            data-label="sun"
+          >
+            Sole
+          </text>
+        ) : null}
         {markers.map((m) => {
           const b = placed.get(m.id);
           if (!b) return null;
@@ -586,10 +644,17 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
         </g>
       </svg>
 
-      <div className="et-sol-caption" style={{ left: free.x0 + 10, top: free.y1 - strip + 8, height: strip - 12 }} data-testid="sol-caption">
+      <div className="et-sol-caption" style={{ left: Math.max(16, free.x0 + 16), top: free.y1 - strip + 8, height: strip - 12 }} data-testid="sol-caption">
         {caption}
       </div>
-      <div className="et-sol-zoom" style={{ right: Math.max(0, size.w - free.x1) + 8, top: free.y1 - strip + 4 }}>
+      <div
+        className="et-sol-zoom"
+        style={
+          size.h > 0 && size.h <= 500
+            ? { right: 10, top: Math.max(free.y0 + 4, free.y1 - 118) }
+            : { right: Math.max(0, size.w - free.x1) + 8, top: free.y1 - strip + 4 }
+        }
+      >
         <button type="button" className="et-sol-zbtn" aria-label="Avvicina" onClick={() => zoomCentre(1.4)}>
           <Plus />
         </button>
