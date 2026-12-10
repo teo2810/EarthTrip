@@ -145,7 +145,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
       const sr = stage.getBoundingClientRect();
       setSize((s) => (Math.round(s.w) === Math.round(sr.width) && Math.round(s.h) === Math.round(sr.height) ? s : { w: sr.width, h: sr.height }));
       const low = stage.getBoundingClientRect().height <= 500;
-      const f = measureFree(stage, low ? OBSTACLES.filter((o) => o !== ".et-def-toggle") : OBSTACLES);
+      const f = measureFree(stage);
       setFree((o) =>
         Math.abs(o.x0 - f.x0) < 1 && Math.abs(o.y0 - f.y0) < 1 && Math.abs(o.x1 - f.x1) < 1 && Math.abs(o.y1 - f.y1) < 1 ? o : f,
       );
@@ -159,7 +159,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
     const measureUi = () => {
       const sr = stage.getBoundingClientRect();
       const boxes: LabelBox[] = [];
-      for (const q of [".et-def-toggle", ".et-sol-zoom", ".et-sol-caption"]) {
+      for (const q of [".et-def-toggle", ".et-sol-zoom", ".et-sol-caption", ".et-sol-card", ".et-astrobar", ".et-top", ".et-dock"]) {
         const el = document.querySelector(q) as HTMLElement | null;
         if (!el || getComputedStyle(el).display === "none" || getComputedStyle(el).visibility === "hidden") continue;
         const b = el.getBoundingClientRect();
@@ -334,11 +334,13 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
   // Tratti delle orbite e della fascia, proiettati: le etichette li evitano.
   const lines: { x: number; y: number }[][] = paths.map((path) => path.map((q) => projectPolar(q.lonDeg, scaleRadius(q.rAu, dist), view)));
   lines.push(Array.from({ length: 73 }, (_, i) => projectPolar(i * 5, scaleRadius(2.7, dist), view)));
-  const area: LabelBox = { x: free.x0 + 2, y: free.y0 + 2, w: Math.max(0, fw - 4), h: Math.max(0, fh - 4) };
+  // Le etichette possono usare tutta la scena (anche gli spazi liberi accanto all'area delle orbite, per esempio
+  // a destra sotto «Difendi la Terra» quando la scheda è aperta in orizzontale): i comandi sono ostacoli.
+  const area: LabelBox = size.w > 0 ? { x: 4, y: 4, w: size.w - 8, h: size.h - 8 } : { x: free.x0 + 2, y: free.y0 + 2, w: Math.max(0, fw - 4), h: Math.max(0, fh - 4) };
   const itemsKey = JSON.stringify(items.map((i) => [i.id, Math.round(i.x), Math.round(i.y), i.w, Math.round(i.r)]));
   const linesKey = JSON.stringify(lines.map((l) => l.filter((_, i) => i % 3 === 0).map((q) => [Math.round(q.x), Math.round(q.y)])));
   const uiKey = JSON.stringify(uiObs);
-  const farMax = compact || fh < 230 ? 40 : 64;
+  const farMax = size.h > 0 && size.h <= 500 ? 130 : compact ? 40 : 64;
   const placed = useMemo(
     () => placeLabels(items, area, { lines, obstacles: uiObs, farMax }),
     // Le chiavi riassumono posizioni e dimensioni: si ricalcola solo quando cambiano.
@@ -400,7 +402,10 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
     const same = sel && JSON.stringify(sel) === JSON.stringify(s);
     setSel(same ? null : s);
     // Scena piccola (telefono): scegliendo un corpo lo si inquadra, così etichetta e asse restano leggibili.
-    if (!same && (fh < 260 || fw < 420 || kNow !== 1)) frame(s);
+    // Scena stretta (scheda aperta in orizzontale): niente inquadratura automatica, il sistema intero resta visibile
+    // nell'area libera e lontano da «Difendi la Terra». Il pulsante «Inquadra» della scheda resta disponibile.
+    const narrow = (size.h > 0 && size.h <= 500) || compact;
+    if (!same && !narrow && (fh < 260 || fw < 420 || kNow !== 1)) frame(s);
   };
   const keySelect = (s: Sel) => (e: RKeyboardEvent) => {
     if (e.key === "Enter" || e.key === " ") {
@@ -536,6 +541,9 @@ export function SolarView({ date, missions, dist, near, far, onEarthView }: Prop
             />
           ))}
 
+        </g>
+        {/* Etichette e richiami fuori dal ritaglio dell'area delle orbite: possono stare negli spazi liberi vicini. */}
+        <g>
         {[...placed.entries()].map(([id, b]) =>
           b.leader ? <line key={`ld-${id}`} className={`et-sol-leader${id.startsWith("p-") || id === "sun" ? " is-planet" : ""}`} x1={b.leader.x1} y1={b.leader.y1} x2={b.leader.x2} y2={b.leader.y2} /> : null,
         )}

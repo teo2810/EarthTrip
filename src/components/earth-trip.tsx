@@ -254,6 +254,13 @@ export function EarthTrip() {
     setViewScale(next);
   }
 
+  // Dal Sistema solare i pulsanti del dock (ISS, Luna, Globale, Superficie) riportano alla vista Terra corrispondente.
+  function leaveSolar() {
+    if (viewScale !== "solar") return;
+    setMissions("all");
+    setViewScale("earth");
+  }
+
   function toggle<K extends keyof Flags>(key: K) {
     // Solo chi tocca un interruttore salva le preferenze: gli altri seguono i default della versione.
     const next = { ...flagsRef.current, [key]: !flagsRef.current[key] };
@@ -519,15 +526,15 @@ export function EarthTrip() {
       ) : null}
 
       <nav className="et-dock" aria-label="Navigazione missione" inert={defenseActive || undefined}>
-        <button type="button" className={tel.view === "iss" ? "et-btn is-on" : "et-btn"} aria-pressed={tel.view === "iss"} onClick={() => apiRef.current?.goIss()}>
+        <button type="button" className={tel.view === "iss" ? "et-btn is-on" : "et-btn"} aria-pressed={tel.view === "iss"} onClick={() => { leaveSolar(); apiRef.current?.goIss(); }}>
           <Satellite />
           ISS
         </button>
-        <button type="button" className={tel.view === "moon" ? "et-btn is-on" : "et-btn"} aria-pressed={tel.view === "moon"} onClick={() => apiRef.current?.goMoon()}>
+        <button type="button" className={tel.view === "moon" ? "et-btn is-on" : "et-btn"} aria-pressed={tel.view === "moon"} onClick={() => { leaveSolar(); apiRef.current?.goMoon(); }}>
           <Moon />
           Luna
         </button>
-        <button type="button" className={tel.view === "globe" ? "et-btn is-on" : "et-btn"} aria-pressed={tel.view === "globe"} onClick={() => apiRef.current?.goGlobal()}>
+        <button type="button" className={tel.view === "globe" ? "et-btn is-on" : "et-btn"} aria-pressed={tel.view === "globe"} onClick={() => { leaveSolar(); apiRef.current?.goGlobal(); }}>
           <Globe2 />
           Globale
         </button>
@@ -535,7 +542,7 @@ export function EarthTrip() {
           type="button"
           className={tel.view === "surface" ? "et-btn is-on" : "et-btn"}
           aria-pressed={tel.view === "surface"}
-          onClick={() => apiRef.current?.goSurface()}
+          onClick={() => { leaveSolar(); apiRef.current?.goSurface(); }}
         >
           <Map />
           Superficie

@@ -8,6 +8,7 @@ import {
   LUNAR_APOGEE_KM,
   NEPTUNE_AU,
   PLANETS,
+  fmtMkm,
   PROBES,
   apogeeKmFromElements,
   classifyApogee,
@@ -273,4 +274,23 @@ test("etichette: un'orbita attorno al marcatore non le spinge lontano (orbita am
   assert.ok(b, "etichetta piazzata");
   const dist = Math.hypot(b.x + b.w / 2 - 200, b.y + b.h / 2 - 150);
   assert.ok(dist < 40, `vicina al marcatore (${dist.toFixed(1)})`);
+});
+
+test("apogeo NaN: classificato Terra, mai Sistema solare", () => {
+  assert.equal(classifyApogee(Number.NaN), "earth");
+  assert.equal(satPassesFilter("solar", Number.NaN), false);
+  assert.equal(satPassesFilter("earth", Number.NaN), true);
+  assert.equal(classifyApogee(1_500_000), "solar");
+});
+
+test("distanze in mln km: una cifra decimale sotto i 10 mln km, virgola italiana", () => {
+  assert.equal(fmtMkm(1.5), "1,5 mln km");
+  assert.equal(fmtMkm(1.46), "1,5 mln km");
+  assert.equal(fmtMkm(2), "2 mln km");
+  assert.equal(fmtMkm(164.2), "164 mln km");
+});
+
+test("lune: conteggi NASA 2026", () => {
+  const m = Object.fromEntries(PLANETS.map((p) => [p.id, p.moons]));
+  assert.deepEqual(m, { mercurio: 0, venere: 0, terra: 1, marte: 2, giove: 115, saturno: 293, urano: 29, nettuno: 16 });
 });

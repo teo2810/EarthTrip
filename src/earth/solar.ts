@@ -32,6 +32,8 @@ export function apogeeKmFromElements(meanMotionRadPerMin: number, ecc: number): 
 
 /** «earth» fino a 384.400 km compresi, «solar» oltre. */
 export function classifyApogee(apogeeKm: number): "earth" | "solar" {
+  // Apogeo non valido (NaN, da un TLE corrotto): trattato come Terra, così non finisce tra le missioni del Sistema solare.
+  if (Number.isNaN(apogeeKm)) return "earth";
   return apogeeKm <= LUNAR_APOGEE_KM ? "earth" : "solar";
 }
 
@@ -213,7 +215,7 @@ export const PLANETS: Planet[] = [
   {
     id: "giove", name: "Giove", body: Body.Jupiter, order: 5,
     aMkm: 778.479, aAu: 5.20336301, periodDays: 4332.589, rotationH: 9.925, dayH: 9.9259, obliquityDeg: 3.13,
-    earthMinMkm: 588.5, earthMaxMkm: 968.5, moons: 95, color: "#d8b48a", markerR: 14,
+    earthMinMkm: 588.5, earthMaxMkm: 968.5, moons: 115, color: "#d8b48a", markerR: 14,
     axisNote: "quasi dritto (3,1°)",
     facts: [
       "Il pianeta più grande: la sua massa è 318 volte quella della Terra.",
@@ -224,7 +226,7 @@ export const PLANETS: Planet[] = [
   {
     id: "saturno", name: "Saturno", body: Body.Saturn, order: 6,
     aMkm: 1432.041, aAu: 9.53707032, periodDays: 10755.699, rotationH: 10.656, dayH: 10.656, obliquityDeg: 26.73,
-    earthMinMkm: 1205.5, earthMaxMkm: 1658.6, moons: 274, color: "#e6d3a0", markerR: 11.5,
+    earthMinMkm: 1205.5, earthMaxMkm: 1658.6, moons: 293, color: "#e6d3a0", markerR: 11.5,
     axisNote: "inclinato di 26,7°: gli anelli si aprono e si chiudono",
     facts: [
       "I suoi anelli sono fatti soprattutto di ghiaccio d'acqua.",
@@ -235,7 +237,7 @@ export const PLANETS: Planet[] = [
   {
     id: "urano", name: "Urano", body: Body.Uranus, order: 7,
     aMkm: 2867.043, aAu: 19.19126393, periodDays: 30685.4, rotationH: -17.24, dayH: 17.24, obliquityDeg: 97.77,
-    earthMinMkm: 2580.6, earthMaxMkm: 3153.5, moons: 28, color: "#9ad6dc", markerR: 8.5,
+    earthMinMkm: 2580.6, earthMaxMkm: 3153.5, moons: 29, color: "#9ad6dc", markerR: 8.5,
     axisNote: "quasi sdraiato (97,8°): ruota di lato",
     facts: [
       "Ruota quasi sdraiato sull'orbita, con l'asse inclinato di 97,8°.",
@@ -320,6 +322,11 @@ export function fmtOrbitPeriod(days: number): { main: string; sub: string } {
 }
 
 export function fmtMkm(mkm: number): string {
+  // Sotto i 10 mln km una cifra decimale (virgola italiana): JWST e SOHO «1,5 mln km», coerente con «1,5 mln km» dei punti di Lagrange.
+  if (mkm > 0 && mkm < 10) {
+    const r = Math.round(mkm * 10) / 10;
+    if (!Number.isInteger(r)) return `${comma(r, 1)} mln km`;
+  }
   return `${nf.format(Math.round(mkm))} mln km`;
 }
 
