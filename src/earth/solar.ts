@@ -92,10 +92,88 @@ export type SolarView = {
   k: number;
   panX: number;
   panY: number;
+  /**
+   * v31 · camera 3D in prospettiva (facoltativa: senza questi campi la proiezione resta quella piatta v30).
+   * yaw: rotazione attorno al polo dell'eclittica (gradi); pitch: elevazione sul piano dell'eclittica (90 = dall'alto);
+   * dist: distanza della camera dal punto inquadrato (unità f); tx, tz: punto inquadrato (unità f, Sole = 0, 0).
+   */
+  yaw?: number;
+  pitch?: number;
+  dist?: number;
+  tx?: number;
+  tz?: number;
 };
+
+/** Distanza predefinita della camera 3D (unità f, Nettuno = 1): prospettiva leggera, come la Terra vista da lontano. */
+export const CAM_DIST = 6;
+/** Limiti dell'elevazione della camera (gradi): mai sotto il piano dell'eclittica, al massimo dall'alto. */
+export const PITCH_MIN = 8;
+export const PITCH_MAX = 90;
+
+export type Projected = { x: number; y: number; /** Fattore di prospettiva: > 1 più vicino della media. */ s: number; /** Profondità. */ z: number };
+
+/** Base della camera 3D: destra, alto, verso la camera (assi del mondo: X, Y = polo nord dell'eclittica, Z). */
+export function cameraBasis(yawDeg: number, pitchDeg: number) {
+  const y = (yawDeg * Math.PI) / 180;
+  const p = (pitchDeg * Math.PI) / 180;
+  const sy = Math.sin(y), cy = Math.cos(y), sp = Math.sin(p), cp = Math.cos(p);
+  return {
+    right: [cy, 0, -sy] as const,
+    up: [-sp * sy, cp, -sp * cy] as const,
+    back: [cp * sy, sp, cp * cy] as const,
+  };
+}
+
+/** Punto del mondo (unità f) → pixel, con la camera 3D della vista (pinhole: a distanza `dist` vale la scala k·Rx). */
+export function project3(X: number, Y: number, Z: number, v: SolarView): Projected {
+  const D = v.dist ?? CAM_DIST;
+  const { right, up, back } = cameraBasis(v.yaw ?? 0, v.pitch ?? 90);
+  const dx = X - (v.tx ?? 0), dy = Y, dz = Z - (v.tz ?? 0);
+  const xc = dx * right[0] + dy * right[1] + dz * right[2];
+  const yc = dx * up[0] + dy * up[1] + dz * up[2];
+  const zc = Math.max(1e-3, D - (dx * back[0] + dy * back[1] + dz * back[2]));
+  const F = v.k * v.Rx * D;
+  return { x: v.cx + v.panX + (F * xc) / zc, y: v.cy + v.panY - (F * yc) / zc, s: D / zc, z: zc };
+}
+
+/** Longitudine eliocentrica e raggio normalizzato → coordinate del mondo 3D (piano dell'eclittica, Y = 0). */
+export function polarToWorld(lonDeg: number, f: number): { X: number; Z: number } {
+  const t = (-lonDeg * Math.PI) / 180;
+  return { X: f * Math.cos(t), Z: f * Math.sin(t) };
+}
+
+export function is3d(v: SolarView): boolean {
+  return v.pitch !== undefined;
+}
+
+/** Elevazione della camera che riproduce lo schiacciamento verticale/orizzontale Ry/Rx della vista piatta. */
+export function pitchForSquash(Rx: number, Ry: number): number {
+  return (Math.asin(Math.min(1, Math.max(0.05, Ry / Rx))) * 180) / Math.PI;
+}
+
+/**
+ * Inquadratura intera in 3D: scala (pixel per f alla distanza della camera) e scostamento verticale del Sole tali che
+ * l'anello di raggio FIT_OUT, visto in prospettiva, stia dentro w × h (margine compreso) e al centro.
+ */
+export function fit3d(w: number, h: number, margin: number, yaw: number, pitch: number, dist = CAM_DIST): { R: number; dy: number; dx: number } {
+  const probe: SolarView = { cx: 0, cy: 0, Rx: 1, Ry: 1, k: 1, panX: 0, panY: 0, yaw, pitch, dist };
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < 96; i += 1) {
+    const { X, Z } = polarToWorld((i * 360) / 96, FIT_OUT);
+    const q = project3(X, 0, Z, probe);
+    x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+  }
+  const R = Math.max(18, Math.min((w - 2 * margin) / Math.max(1e-6, x1 - x0), (h - 2 * margin) / Math.max(1e-6, y1 - y0)));
+  return { R, dx: (-(x0 + x1) / 2) * R, dy: (-(y0 + y1) / 2) * R };
+}
 
 /** Longitudine eliocentrica (gradi, antioraria vista dal polo nord dell'eclittica) e raggio normalizzato → pixel. */
 export function projectPolar(lonDeg: number, f: number, v: SolarView): { x: number; y: number } {
+  if (is3d(v)) {
+    const { X, Z } = polarToWorld(lonDeg, f);
+    const q = project3(X, 0, Z, v);
+    return { x: q.x, y: q.y };
+  }
   const t = (-lonDeg * Math.PI) / 180;
   return {
     x: v.cx + v.panX + v.k * v.Rx * f * Math.cos(t),

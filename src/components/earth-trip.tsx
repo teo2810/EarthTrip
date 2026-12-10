@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Axis3d, Globe2, Map, Moon, Satellite, SlidersHorizontal, X } from "lucide-react";
 import { loadFlags, saveFlag, type EarthApi, type Flags, type Telemetry } from "@/earth/types";
 import { ACRONYMS, isSunSync, satInfo } from "@/earth/sat-info";
@@ -226,6 +226,29 @@ export function EarthTrip() {
     if (defenseActive) setViewScale("earth");
   }, [defenseActive]);
   const solar = astroBar && viewScale === "solar";
+  // v31 · il Pannello a riquadro (desktop e finestre da 600 px) non scende mai sopra barra Astro e dock:
+  // l'altezza massima arriva fino al primo dei due, così nessun pulsante resta coperto.
+  const sheetRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const fit = () => {
+      sheet.style.maxHeight = "";
+      if (!panel) return;
+      const r = sheet.getBoundingClientRect();
+      if (r.width >= window.innerWidth - 4) return; // foglio del telefono: ha la sua altezza
+      const tops = [".et-astrobar", ".et-dock"]
+        .map((q) => document.querySelector(q)?.getBoundingClientRect())
+        .filter((b): b is DOMRect => !!b && b.width > 1 && b.top > r.top && b.left < r.right && b.right > r.left)
+        .map((b) => b.top);
+      if (!tops.length) return;
+      const room = Math.floor(Math.min(...tops) - 8 - r.top);
+      if (room < r.height + 1) sheet.style.maxHeight = `${Math.max(140, room)}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [panel, astroBar, solar]);
   useEffect(() => {
     const api = apiRef.current;
     if (!api) return;
@@ -563,7 +586,7 @@ export function EarthTrip() {
 
       </nav>
 
-      <aside className={panel ? "et-sheet is-open" : "et-sheet"} aria-label="Controlli" inert={!panel || defenseActive || undefined}>
+      <aside ref={sheetRef} className={panel ? "et-sheet is-open" : "et-sheet"} aria-label="Controlli" inert={!panel || defenseActive || undefined}>
         <div className="et-grip" />
         <header>
           <h2>Controlli</h2>

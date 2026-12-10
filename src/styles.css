@@ -1960,6 +1960,30 @@
   .et-root.is-defense .et-clock { display: none; }
 }
 
+/* v31 · «finestra nera» su desktop: sotto i 960 px (finestra non a tutto schermo, affiancata o con zoom del browser al
+   125–150%) il Pannello era il foglio del telefono, largo quanto la finestra e sopra la barra in basso: copriva tutti i
+   pulsanti, Pannello compreso. Da 600 px di larghezza e 480 di altezza resta un riquadro a destra come su desktop;
+   l'altezza massima la limita earth-trip.tsx per non coprire barra Astro e dock. */
+@media (min-width: 37.5rem) and (min-height: 30.01rem) and (max-width: 959.98px) {
+  .et-sheet {
+    left: auto;
+    right: calc(0.85rem + env(safe-area-inset-right));
+    top: calc(7.4rem + env(safe-area-inset-top));
+    bottom: auto;
+    width: 22.5rem;
+    max-height: calc(100dvh - 14rem);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius);
+    transform: none;
+    display: none;
+    padding-bottom: 1rem;
+    z-index: 32;
+  }
+  .et-sheet.is-open { display: block; }
+  .et-sheet .et-grip { display: none; }
+  .et-grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.5rem; }
+}
+
 /* Zoom: binario da 44 px con filo da 4 px */
 .et-zoom-track { width: 2.75rem; }
 .et-zoom-track::before { width: 4px; }
@@ -2266,6 +2290,10 @@
   .et-grp, .et-grp.is-wide { flex: 0 0 auto; order: 0; }
   .et-seg button { min-height: 2.5rem; padding: 0 0.85rem; letter-spacing: 0.06em; }
 }
+@media (min-width: 30.01rem) and (max-width: 47.99rem) {
+  /* v31 · finestre strette (480–767 px): la barra su una riga usciva a sinistra dallo schermo; qui va a capo */
+  .et-astrobar { left: calc(1rem + env(safe-area-inset-left)); flex-wrap: wrap; gap: 0.4rem 0.7rem; }
+}
 @media (min-width: 30.01rem) and (max-height: 30rem) {
   /* telefono in orizzontale: barra più bassa */
   .et-astrobar { padding: 0.3rem 0.55rem 0.4rem; bottom: calc(4.15rem + env(safe-area-inset-bottom)); gap: 0.6rem; }
@@ -2285,7 +2313,15 @@
   pointer-events: auto;
   overflow: hidden;
 }
-.et-sol-svg { display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+/* v31 · scena 3D (three.js) sotto l'SVG: l'SVG tiene etichette, rombi delle missioni, anelli di selezione e zone sensibili */
+.et-sol-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.et-solar[data-gl="off"] .et-sol-gl { display: none; }
+.et-sol-svg { position: relative; display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+.et-solar.is-gl .et-sol-orbit,
+.et-solar.is-gl .et-sol-belt,
+.et-solar.is-gl .et-sol-ring,
+.et-solar.is-gl .et-sol-glow { visibility: hidden; }
+.et-solar.is-gl .et-sol-body { fill-opacity: 0; }
 .et-sol-svg:active { cursor: grabbing; }
 .et-sol-orbit { fill: none; stroke: #3a4a60; stroke-width: 1; }
 .et-sol-orbit.is-earth { stroke: #4f6f8f; }

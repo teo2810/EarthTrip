@@ -1,5 +1,21 @@
 # Changelog
 
+## v31 · 2026-12-10
+
+- **«Finestra nera» su desktop.** Sotto i 960 px di larghezza (finestra non a tutto schermo o affiancata, zoom del browser al 125–150%) il **Pannello** usava il foglio del telefono: largo quanto la finestra, scuro, sopra il dock (z-index 7 contro 5). Copriva tutti i pulsanti, Pannello compreso, e si chiudeva solo con la X. Ora da 600×480 px in su è il riquadro a destra come su desktop. La sua altezza si ferma sopra la barra Astro e il dock: a 1366×650, la finestra tipica di un portatile 1366×768, copriva il gruppo «Distanze». Nella vista Sistema solare il Pannello aperto è un ostacolo per scena ed etichette, e la didascalia si ferma prima dei pulsanti di zoom. La barra Astro tra 480 e 767 px va a capo invece di uscire a sinistra.
+- **Sistema solare in 3D.** È una mappa 3D come la Terra, con three.js già usato dal globo e nessuna dipendenza nuova:
+  - Sole con bagliore, pianeti come sfere illuminate dal Sole, anelli di Saturno, orbite in prospettiva, fascia degli asteroidi e stelle;
+  - trascinando si ruota la camera, rotella e pizzico fanno lo zoom, Maiusc+trascina o due dita spostano la vista;
+  - «Inquadra tutto» rimette la camera iniziale; «Inquadra» nella scheda gira attorno al corpo scelto;
+  - restano barra Astro, filtri Missioni, scheda pianeta, scala compressa e reale, etichette senza sovrapposizioni e le correzioni QA della v30.
+  - Camera unica e pura (`project3`, `fit3d` in `solar.ts`): la usano three.js e lo strato SVG di etichette e zone sensibili. Senza WebGL resta il disegno SVG.
+- **CelesTrak 403.** Le 8 risposte 403 di `celestrak.org/NORAD/elements/gp.php` c'erano anche nella v29 e prima: il codice di download è lo stesso dalla prima versione. Sono il blocco per IP di CelesTrak («excessive downloads», revocato dopo 2 ore senza richieste), non CORS né user agent: la risposta ha `Access-Control-Allow-Origin: *`. I satelliti erano comunque «TLE LIVE» dalla copia su jsDelivr. Ora dopo un 403 o 429 CelesTrak si salta per 2 ore: niente errori ripetuti e meno carico sul loro server.
+- Test: `solar.test.ts` (24 test: camera 3D e inquadratura in prospettiva) ed e2e `v31.mjs`:
+  - Pannello a 11 misure desktop, DPR 1,25–2, tutorial e SW v30 → v31;
+  - camera 3D: canvas WebGL, rotazione, zoom e pizzico, clic sul pianeta, filtri, ripiego senza WebGL;
+  - pausa CelesTrak.
+- Service worker: solo il nome della cache (`earthtrip-v31`), rete-prima, senza `skipWaiting` né ricarica automatica.
+
 ## v30 · 2026-12-10
 
 - **Sistema solare.** Entrata dal pulsante **Astro** esistente (nessuna voce nuova nel dock). Con Astro attivo compare la **barra Astro** sopra il dock con tre controlli: **Scala vista** (Terra | Sistema solare), **Missioni** (Terra | Sistema solare | Tutte), **Distanze** (Compressa | Reale). Spegnere Astro riporta alla vista Terra e toglie la barra; la barra non c'è in «Difendi la Terra».

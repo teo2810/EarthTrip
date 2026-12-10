@@ -3,6 +3,7 @@ import test from "node:test";
 import { Body } from "astronomy-engine";
 import {
   AU_KM,
+  CAM_DIST,
   EDGE_F,
   LAGRANGE_AU,
   LUNAR_APOGEE_KM,
@@ -15,13 +16,18 @@ import {
   distanceFromEarthAu,
   drawRadius,
   earthDistanceMkm,
+  cameraBasis,
+  fit3d,
   fitRadii,
   fmtDuration,
   fmtOrbitPeriod,
   helioState,
   inTableCoverage,
+  pitchForSquash,
   placeLabels,
+  polarToWorld,
   probeState,
+  project3,
   projectPolar,
   satPassesFilter,
   scaleRadius,
@@ -123,6 +129,56 @@ test("proiezione: andata e ritorno, inclinazione, zoom e spostamento", () => {
     const q = projectPolar(lon, f, z);
     const back = unprojectPolar(q.x, q.y, z);
     assert.ok(Math.abs(back.f - f) < 1e-9 && Math.abs(back.lonDeg - lon) < 1e-9);
+  }
+});
+
+test("v31 · camera 3D: dall'alto coincide con la vista piatta, inclinata è in prospettiva", () => {
+  const flat: SolarView = { cx: 400, cy: 300, Rx: 200, Ry: 200, k: 1, panX: 0, panY: 0 };
+  // pitch 90 e camera molto lontana = proiezione piatta senza schiacciamento
+  const top: SolarView = { ...flat, yaw: 0, pitch: 90, dist: 1e6 };
+  for (const [lon, f] of [[0, 1], [90, 0.5], [200, 0.8]] as const) {
+    const a = projectPolar(lon, f, flat);
+    const b = projectPolar(lon, f, top);
+    assert.ok(Math.abs(a.x - b.x) < 1e-3 && Math.abs(a.y - b.y) < 1e-3, `${lon}`);
+  }
+  // elevazione 40°: schiacciamento ≈ sin 40° e lato vicino (in basso) più grande di quello lontano
+  const tilt: SolarView = { ...flat, yaw: 0, pitch: 40, dist: CAM_DIST };
+  const near = project3(0, 0, 1, tilt);
+  const far = project3(0, 0, -1, tilt);
+  assert.ok(near.y > 300 && far.y < 300);
+  assert.ok(near.s > 1 && far.s < 1, `${near.s} ${far.s}`);
+  assert.ok(near.y - 300 > 300 - far.y, "prospettiva: il lato vicino è più lungo");
+  // yaw ruota attorno al Sole: il Sole resta fermo, un pianeta si sposta
+  const r0 = project3(1, 0, 0, tilt);
+  const r1 = project3(1, 0, 0, { ...tilt, yaw: 60 });
+  assert.deepEqual(project3(0, 0, 0, { ...tilt, yaw: 60 }), project3(0, 0, 0, tilt));
+  assert.ok(Math.hypot(r1.x - r0.x, r1.y - r0.y) > 50);
+  // base ortonormale e destrorsa
+  for (const [y, p] of [[0, 90], [33, 40], [-120, 12]]) {
+    const { right, up, back } = cameraBasis(y, p);
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    assert.ok(Math.abs(dot(right, up)) < 1e-12 && Math.abs(dot(up, back)) < 1e-12 && Math.abs(dot(right, back)) < 1e-12);
+    const cross = [right[1] * up[2] - right[2] * up[1], right[2] * up[0] - right[0] * up[2], right[0] * up[1] - right[1] * up[0]];
+    assert.ok(Math.abs(dot(cross, back) - 1) < 1e-12);
+  }
+  // punto inquadrato: va al centro dello schermo
+  const w = polarToWorld(123, 0.7);
+  const foc = project3(w.X, 0, w.Z, { ...tilt, tx: w.X, tz: w.Z });
+  assert.ok(Math.abs(foc.x - 400) < 1e-9 && Math.abs(foc.y - 300) < 1e-9);
+  assert.ok(Math.abs(pitchForSquash(100, 64) - 39.79) < 0.01);
+});
+
+test("v31 · fit3d: l'anello intero (FIT_OUT) in prospettiva sta nell'area, centrato", () => {
+  for (const [w, h, p] of [[1366, 440, 40], [368, 300, 40], [820, 150, 17.5], [300, 600, 60]]) {
+    const f = fit3d(w, h, 14, 0, p);
+    const v: SolarView = { cx: w / 2 + f.dx, cy: h / 2 + f.dy, Rx: f.R, Ry: f.R, k: 1, panX: 0, panY: 0, yaw: 0, pitch: p, dist: CAM_DIST };
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < 360; i += 2) {
+      const q = projectPolar(i, 1.3, v);
+      x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+    }
+    assert.ok(x0 >= 14 - 0.5 && x1 <= w - 14 + 0.5 && y0 >= 14 - 0.5 && y1 <= h - 14 + 0.5, `${w}x${h}: ${x0},${y0}–${x1},${y1}`);
+    assert.ok(Math.abs((x0 + x1) / 2 - w / 2) < 1 && Math.abs((y0 + y1) / 2 - h / 2) < 1);
   }
 });
 

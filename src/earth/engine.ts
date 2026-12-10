@@ -2132,9 +2132,32 @@ async function fetchText(url: string, ms = 12000) {
   }
 }
 
+/**
+ * v31 · CelesTrak blocca per 2 ore gli indirizzi IP che scaricano troppo spesso da /NORAD/elements (risposta 403 «excessive
+ * downloads»; i dati si aggiornano comunque solo ogni 2 ore). Dopo un 403/429 si salta CelesTrak per 2 ore e si usa solo la
+ * copia su jsDelivr: niente errori ripetuti nella console a ogni apertura e meno carico sul loro server.
+ */
+const CELESTRAK_PAUSE_KEY = "earthtrip-celestrak-pausa";
+const CELESTRAK_PAUSE_MS = 2 * 3600 * 1000;
+function celestrakPaused(): boolean {
+  try {
+    return Number(localStorage.getItem(CELESTRAK_PAUSE_KEY) || 0) > Date.now();
+  } catch {
+    return false;
+  }
+}
+function pauseCelestrak() {
+  try {
+    localStorage.setItem(CELESTRAK_PAUSE_KEY, String(Date.now() + CELESTRAK_PAUSE_MS));
+  } catch {
+    /* archiviazione non disponibile: si riprova al prossimo avvio */
+  }
+}
+
 async function preferText(primary: string, fallback: string, ms = 8000): Promise<string | null> {
+  const skipPrimary = primary.startsWith(CELESTRAK) && celestrakPaused();
   return new Promise((resolve) => {
-    let pending = 2;
+    let pending = skipPrimary ? 1 : 2;
     let settled = false;
     const finish = (text: string | null) => {
       if (settled) return;
@@ -2149,7 +2172,11 @@ async function preferText(primary: string, fallback: string, ms = 8000): Promise
         resolve(null);
       }
     };
-    fetchText(primary, 6000).then(finish, () => finish(null));
+    if (!skipPrimary)
+      fetchText(primary, 6000).then(finish, (e: unknown) => {
+        if (primary.startsWith(CELESTRAK) && e instanceof Error && (e.message === "403" || e.message === "429")) pauseCelestrak();
+        finish(null);
+      });
     fetchText(fallback, ms).then(finish, () => finish(null));
   });
 }

@@ -4,20 +4,20 @@ Globo interattivo di Terra e Luna.
 
 - Giorno nitido e notte con le sole luci delle città
 - Confini, capitali, atmosfera e nubi
-- Satelliti LEO, MEO e GEO/HEO da TLE Celestrak, con riserva offline
+- Satelliti LEO, MEO e GEO/HEO da TLE Celestrak (o dalla copia su jsDelivr), con riserva offline
 - Mari, crateri e siti Apollo
-- Sistema solare (v30): pianeti, sonde e punti di Lagrange, con scheda dei dati NASA
+- Sistema solare in 3D (v30, 3D dalla v31): pianeti, sonde e punti di Lagrange, con scheda dei dati NASA
 - Zoom e rotazione che rallentano vicino alla superficie
 
 Interfaccia in italiano. I dati restano nel browser.
 La copia statica per GitHub Pages è in `docs/`: `index.html`, `style.css`, il bundle versionato `app-v<N>.js`
-(oggi `app-v30.js`), `sw.js` (cache `earthtrip-v<N>` più `earth-assets-v1` per texture e dati dei CDN), `manifest.json` e le icone.
+(oggi `app-v31.js`), `sw.js` (cache `earthtrip-v<N>` più `earth-assets-v1` per texture e dati dei CDN), `manifest.json` e le icone.
 
 ## Sviluppo e build
 
 - `npm run dev`: app di sviluppo (TanStack Start) su `http://localhost:8080`.
-- `npm run build:docs -- 30`: rigenera `docs/` con `vite.client.config.ts` (bundle IIFE + `style.css` estratto),
-  rinomina il bundle in `app-v30.js`, cancella i bundle precedenti, copia le icone della PWA da `public/` e aggiorna
+- `npm run build:docs -- 31`: rigenera `docs/` con `vite.client.config.ts` (bundle IIFE + `style.css` estratto),
+  rinomina il bundle in `app-v31.js`, cancella i bundle precedenti, copia le icone della PWA da `public/` e aggiorna
   `index.html` e `sw.js`. Script: `scripts/build-docs.mjs`.
 - `npm run lint`, `npm run typecheck`.
 - Le versioni sono descritte in `CHANGELOG.md`.
@@ -26,7 +26,7 @@ La copia statica per GitHub Pages è in `docs/`: `index.html`, `style.css`, il b
 
 Si entra dal pulsante **Astro** del dock (nessuna voce nuova). Con Astro attivo compare la **barra Astro** sopra il dock con tre controlli:
 
-- **Scala vista**: Terra | Sistema solare. «Sistema solare» ferma la scena 3D (nessun rendering) e mostra una vista SVG dall'alto inclinata: Sole, otto orbite, fascia degli asteroidi, pianeti, sonde. Si sposta col trascinamento, si ingrandisce con rotella, pizzico o i pulsanti (+, −, «Inquadra tutto»). Spegnere Astro riporta alla vista Terra e toglie la barra.
+- **Scala vista**: Terra | Sistema solare. «Sistema solare» ferma il globo (nessun rendering) e apre una **mappa 3D** (v31) con three.js, la stessa libreria del globo, senza dipendenze nuove: Sole con bagliore, pianeti come sfere illuminate dal Sole, anelli di Saturno, otto orbite in prospettiva, fascia degli asteroidi e stelle (`src/components/solar-gl.ts`). **Trascinando si ruota la camera** (giro attorno al polo dell'eclittica e inclinazione 8°–90°), rotella, pizzico o i pulsanti (+, −) fanno lo zoom, Maiusc+trascina (o due dita) sposta la vista, «Inquadra tutto» rimette camera e zoom iniziali. La camera è una sola funzione pura (`project3` in `src/earth/solar.ts`): la usano sia three.js sia lo strato SVG sopra (etichette senza sovrapposizioni, rombi delle missioni, anelli di selezione, zone sensibili), così un clic su un pianeta apre la scheda anche a camera ruotata. Senza WebGL resta lo stesso disegno in SVG. Spegnere Astro riporta alla vista Terra e toglie la barra.
 - **Missioni**: Terra | Sistema solare | Tutte. Filtro sull'**apogeo** ricavato dal TLE, `a·(1+e) − 6.371 km`: «Terra» tiene gli apogei ≤ 384.400 km (distanza media della Luna), «Sistema solare» quelli oltre, più le sonde interplanetarie e L1/L2, «Tutte» l'unione. Nella vista Sistema solare i satelliti terrestri collassano in un solo marcatore **Orbita terrestre**; quelli con apogeo oltre la Luna compaiono attorno alla Terra. Entrando nel Sistema solare il filtro è «Sistema solare»; tornando su Terra si riparte da «Tutte».
 - **Distanze**: Compressa | Reale. Compressa (predefinita) è logaritmica, `r = log10(1 + d/0,2 UA)`, normalizzata su Nettuno = 1 (Mercurio 0,22 · Venere 0,31 · Terra 0,36 · Marte 0,43 · Giove 0,66 · Saturno 0,77 · Urano 0,91); Reale è lineare (la Terra sta a 1/30 del raggio di Nettuno: si usa lo zoom). I diametri dei corpi non sono in scala. Gli oggetti oltre 1,2 volte Nettuno (Voyager, New Horizons in scala reale) si fermano sul bordo, con linea tratteggiata e distanza in UA («fuori scala»).
 
@@ -38,7 +38,9 @@ Si entra dal pulsante **Astro** del dock (nessuna voce nuova). Con Astro attivo 
 - **L1 e L2** (SOHO, JWST): posizione *calcolata*, 1,5 milioni di km dalla Terra lungo la linea Sole–Terra; sullo schermo sono staccati dalla Terra di qualche pixel per leggerli.
 - Nessun dato personale, nessun servizio a pagamento.
 
-Test: `src/earth/solar.test.ts` (soglia dell'apogeo, scala logaritmica e reale, proiezione, posizioni delle sonde, L1/L2, etichette) e, fuori dal repo, gli e2e Playwright `v30.mjs` (barra, filtri, scheda, nessuna sovrapposizione a 1366×768, 390×844 e 844×390).
+**CelesTrak** (v31): CelesTrak blocca per 2 ore gli indirizzi IP che scaricano troppo spesso (`403` «excessive downloads»). Dopo un 403 o 429 l'app salta CelesTrak per 2 ore (`localStorage`, chiave `earthtrip-celestrak-pausa`) e usa solo la copia su jsDelivr: i satelliti restano «TLE LIVE».
+
+Test: `src/earth/solar.test.ts` (soglia dell'apogeo, scala logaritmica e reale, proiezione piatta e camera 3D, inquadratura in prospettiva, posizioni delle sonde, L1/L2, etichette) e, fuori dal repo, gli e2e Playwright `v30.mjs` e `v31.mjs` (barra, filtri, scheda, camera 3D, Pannello, nessuna sovrapposizione a 1366×768, 390×844 e 844×390).
 
 ## Difendi la Terra
 
