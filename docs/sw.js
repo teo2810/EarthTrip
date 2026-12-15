@@ -1,11 +1,31 @@
 // Service worker di EarthTrip. La versione viene aggiornata da scripts/build-docs.mjs.
-const CACHE = "earthtrip-v31";
+const CACHE = "earthtrip-v32";
 // Texture, GeoJSON e TLE dai CDN: cache separata che sopravvive ai rilasci.
 const ASSETS_CACHE = "earth-assets-v1";
+// v32 · texture dei pianeti in locale (Solar System Scope, CC BY 4.0): cache propria, scaricate in anticipo senza
+// bloccare l'installazione. La lista la scrive scripts/build-docs.mjs.
+const TEX_CACHE = "earthtrip-textures-v1";
+const TEXTURES = [
+  "./textures/jupiter-1k.webp",
+  "./textures/jupiter.webp",
+  "./textures/mars-1k.webp",
+  "./textures/mars.webp",
+  "./textures/mercury-1k.webp",
+  "./textures/mercury.webp",
+  "./textures/moon-1k.webp",
+  "./textures/moon.webp",
+  "./textures/neptune.webp",
+  "./textures/saturn-1k.webp",
+  "./textures/saturn-ring.webp",
+  "./textures/saturn.webp",
+  "./textures/sun.webp",
+  "./textures/uranus.webp",
+  "./textures/venus.webp",
+];
 const SHELL = [
   "./",
   "./index.html",
-  "./app-v31.js",
+  "./app-v32.js",
   "./style.css",
   "./favicon.svg",
   "./manifest.json",
@@ -33,6 +53,9 @@ self.addEventListener("install", (e) => {
         caches.open(ASSETS_CACHE).then((c) =>
           Promise.all(WARM.map((url) => c.match(url).then((hit) => hit || fetch(url, { mode: "cors" }).then((res) => res.ok && c.put(url, res)).catch(() => {})))),
         );
+        caches.open(TEX_CACHE).then((c) =>
+          Promise.all(TEXTURES.map((url) => c.match(url).then((hit) => hit || fetch(url).then((res) => res.ok && c.put(url, res)).catch(() => {})))),
+        );
       }),
   );
 });
@@ -40,7 +63,7 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== ASSETS_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== ASSETS_CACHE && k !== TEX_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -81,6 +104,10 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (req.mode === "navigate") {
     e.respondWith(networkFirst(req, CACHE, "./index.html"));
+    return;
+  }
+  if (url.origin === self.location.origin && url.pathname.includes("/textures/")) {
+    e.respondWith(cacheFirst(req, TEX_CACHE));
     return;
   }
   if (url.origin === self.location.origin) {

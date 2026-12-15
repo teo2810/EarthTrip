@@ -169,6 +169,7 @@ const noopApi: EarthApi = {
   setDefenseZoom() {},
   setMissionFilter() {},
   setSolar() {},
+  globeCam: () => null,
   satSummary: () => ({ near: 0, far: [] }),
 };
 
@@ -1865,6 +1866,11 @@ export function mountEarth(
         lastTick = performance.now();
         publish(true);
       }
+    },
+    globeCam() {
+      const p = camera.position;
+      const h = renderer.domElement.clientHeight || window.innerHeight;
+      return { px: p.x, py: p.y, pz: p.z, dist: p.length(), fovDeg: camera.fov, height: h };
     },
     satSummary() {
       const far = sats

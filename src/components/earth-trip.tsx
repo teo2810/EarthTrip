@@ -225,7 +225,12 @@ export function EarthTrip() {
   useEffect(() => {
     if (defenseActive) setViewScale("earth");
   }, [defenseActive]);
-  const solar = astroBar && viewScale === "solar";
+  // v32 · la vista Sistema solare resta montata durante il volo di ritorno alla Terra (solarExit);
+  // il globo si nasconde (e smette di disegnare) solo quando la scena lo copre del tutto (solarCover).
+  const [solarExit, setSolarExit] = useState(false);
+  const [solarCover, setSolarCover] = useState(false);
+  const solar = astroBar && (viewScale === "solar" || solarExit);
+  const solarHide = solar && solarCover;
   // v31 · il Pannello a riquadro (desktop e finestre da 600 px) non scende mai sopra barra Astro e dock:
   // l'altezza massima arriva fino al primo dei due, così nessun pulsante resta coperto.
   const sheetRef = useRef<HTMLElement>(null);
@@ -252,9 +257,12 @@ export function EarthTrip() {
   useEffect(() => {
     const api = apiRef.current;
     if (!api) return;
-    api.setSolar(solar);
+    api.setSolar(solarHide);
     api.setMissionFilter(flags.astro && !defenseActive ? missions : null);
-  }, [ready, solar, missions, flags.astro, defenseActive]);
+  }, [ready, solarHide, missions, flags.astro, defenseActive]);
+  useEffect(() => {
+    if (!solar) setSolarCover(false);
+  }, [solar]);
   useEffect(() => {
     if (!solar) return;
     const tick = () => {
@@ -271,16 +279,22 @@ export function EarthTrip() {
     if (next === "solar") {
       if (tel.surfaceLock) apiRef.current?.exitSurface();
       setMissions("solar");
+      setSolarExit(false);
+      // la scena parte dalla stessa ora del globo (rotazione della Terra identica nella transizione)
+      setSolarDate(new Date(Date.now() + hours * 3_600_000));
     } else {
       setMissions("all");
+      // v32: volo di ritorno verso la Terra, poi dissolvenza sul globo (SolarView chiama onLeft).
+      setSolarExit(true);
     }
     setViewScale(next);
   }
 
   // Dal Sistema solare i pulsanti del dock (ISS, Luna, Globale, Superficie) riportano alla vista Terra corrispondente.
   function leaveSolar() {
-    if (viewScale !== "solar") return;
+    if (viewScale !== "solar" && !solarExit) return;
     setMissions("all");
+    setSolarExit(false);
     setViewScale("earth");
   }
 
@@ -302,7 +316,7 @@ export function EarthTrip() {
   const sel = tel.selection;
 
   return (
-    <main className={["et-root", solar ? "is-solar" : "", astroBar ? "has-astrobar" : "", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : "", placeBad ? "is-place-bad" : "", defenseActive && defenseState.turretPanel ? "is-tpanel" : ""].filter(Boolean).join(" ")}>
+    <main className={["et-root", solar ? "is-solar" : "", solarHide ? "is-solar-cover" : "", astroBar ? "has-astrobar" : "", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : "", placeBad ? "is-place-bad" : "", defenseActive && defenseState.turretPanel ? "is-tpanel" : ""].filter(Boolean).join(" ")}>
       <div ref={stageRef} className="et-stage" tabIndex={-1} />
       {!ready && !error ? <div className="et-boot">Sincronizzazione effemeridi</div> : null}
       {error ? (
@@ -431,6 +445,11 @@ export function EarthTrip() {
           near={satSummary.near}
           far={satSummary.far}
           onEarthView={() => pickScale("earth")}
+          phase={solarExit ? "leave" : "enter"}
+          globe={() => apiRef.current?.globeCam() ?? null}
+          onCover={setSolarCover}
+          onLeft={() => setSolarExit(false)}
+          onDist={setDistScale}
         />
       ) : null}
       {astroBar ? (

@@ -1,5 +1,13 @@
 # Changelog
 
+## v32 · 2026-12-15
+
+- **Transizione continua** Terra → Sistema solare e ritorno: nessun taglio, camera animata a partire dalla vista del globo; rispetta `prefers-reduced-motion`.
+- **Proporzioni reali** (`src/earth/bodies.ts`): raggi di Sole, pianeti, lune principali e anelli veri; distanze compresse e dichiarate («Distanze non in scala · dimensioni in scala»); interruttore **Scala reale**; orbite delle lune compresse ma fuori da pianeta e anelli.
+- **Volo sul pianeta**: sfere con texture Solar System Scope (CC BY 4.0, 15 file WebP ≈ 1,1 MB, caricamento pigro, lune procedurali dichiarate), atmosfere, anelli, lune con schede, doppio clic/tocco, **Vista d'insieme** e **Torna alla Terra**, pizzico e due dita.
+- Barra Astro sotto i 480 px e finestre basse: il Pannello aperto non è coperto.
+- Test: `bodies.test.ts` (13) ed e2e `v32.mjs`. Service worker: cache `earthtrip-v32` + `earthtrip-textures-v1`.
+
 ## v31 · 2026-12-10
 
 - **«Finestra nera» su desktop.** Sotto i 960 px di larghezza (finestra non a tutto schermo o affiancata, zoom del browser al 125–150%) il **Pannello** usava il foglio del telefono: largo quanto la finestra, scuro, sopra il dock (z-index 7 contro 5). Copriva tutti i pulsanti, Pannello compreso, e si chiudeva solo con la X. Ora da 600×480 px in su è il riquadro a destra come su desktop. La sua altezza si ferma sopra la barra Astro e il dock: a 1366×650, la finestra tipica di un portatile 1366×768, copriva il gruppo «Distanze». Nella vista Sistema solare il Pannello aperto è un ostacolo per scena ed etichette, e la didascalia si ferma prima dei pulsanti di zoom. La barra Astro tra 480 e 767 px va a capo invece di uscire a sinistra.

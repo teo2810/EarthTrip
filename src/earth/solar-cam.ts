@@ -1,0 +1,123 @@
+/**
+ * v32 · Camera del Sistema solare: stato, voli e transizione Terra ⇄ Sistema solare. Logica pura (testata).
+ *
+ * La camera guarda un punto (tx, tz sul piano dell'eclittica) da distanza «dist» (unità f, Nettuno = 1) con yaw, pitch
+ * e roll in gradi; la lunghezza focale in pixel resta fissa, quindi lo zoom è un vero avvicinamento (dolly).
+ * «whole» (0…1) pesa lo scostamento dell'inquadratura intera, «stage» (0…1) porta il centro dello schermo al centro
+ * della scena (all'inizio della transizione il globo è centrato sulla scena intera, non sull'area libera).
+ */
+import { cameraBasis } from "./solar.ts";
+
+export type Cam = { tx: number; tz: number; dist: number; yaw: number; pitch: number; roll: number; whole: number; stage: number };
+
+export type Flight = { from: Cam; to: Cam; start: number; ms: number; /** Distanza intermedia (arco) o null = interpolazione diretta. */ mid: number | null };
+
+/** Easing lento all'inizio e alla fine (smootherstep). */
+export function ease(t: number): number {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * x * (x * (x * 6 - 15) + 10);
+}
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+/** Interpolazione dell'angolo per la via più corta (gradi). */
+export function lerpAngle(a: number, b: number, t: number): number {
+  const d = ((((b - a) % 360) + 540) % 360) - 180;
+  return a + d * t;
+}
+
+/**
+ * Prepara un volo. Se i due punti sono lontani rispetto alle distanze della camera, la camera si allontana a metà volo
+ * (arco), così il passaggio resta leggibile; altrimenti la distanza varia in modo monotono (logaritmico).
+ */
+export function makeFlight(from: Cam, to: Cam, ms: number, start: number): Flight {
+  const span = Math.hypot(to.tx - from.tx, to.tz - from.tz);
+  const need = span * 1.6;
+  const mid = need > Math.max(from.dist, to.dist) * 1.05 ? need : null;
+  return { from, to, start, ms, mid };
+}
+
+/** Camera del volo all'istante now. Restituisce anche la frazione di tempo trascorsa (1 = arrivato). */
+export function flightAt(f: Flight, now: number): { cam: Cam; t: number } {
+  const t = f.ms <= 0 ? 1 : Math.min(1, Math.max(0, (now - f.start) / f.ms));
+  const e = ease(t);
+  const { from: A, to: B } = f;
+  const lA = Math.log(A.dist), lB = Math.log(B.dist);
+  let dist: number;
+  let w: number;
+  if (f.mid) {
+    const lM = Math.log(f.mid);
+    dist = Math.exp((1 - e) * (1 - e) * lA + 2 * e * (1 - e) * lM + e * e * lB);
+    w = e;
+  } else {
+    dist = Math.exp(lerp(lA, lB, e));
+    // Il punto inquadrato segue la distanza (in lineare): allontanandosi dalla Terra la si tiene al centro finché la
+    // camera è vicina, avvicinandosi a un pianeta lo si centra prima di scendere. Distanze uguali: tempo puro.
+    w = Math.abs(B.dist - A.dist) > 1e-9 * Math.max(A.dist, B.dist) ? (dist - A.dist) / (B.dist - A.dist) : e;
+  }
+  w = Math.min(1, Math.max(0, w));
+  return {
+    t,
+    cam: {
+      tx: lerp(A.tx, B.tx, w),
+      tz: lerp(A.tz, B.tz, w),
+      dist,
+      yaw: lerpAngle(A.yaw, B.yaw, e),
+      pitch: lerp(A.pitch, B.pitch, e),
+      roll: lerpAngle(A.roll, B.roll, e),
+      whole: lerp(A.whole, B.whole, w),
+      stage: lerp(A.stage, B.stage, w),
+    },
+  };
+}
+
+/** Distanza della camera che inquadra un'estensione (raggio, unità f) al rapporto «fill» del lato minore dell'area. */
+export function distForExtent(extentF: number, focalPx: number, minSidePx: number, fill = 0.38): number {
+  return (extentF * focalPx) / Math.max(1, fill * minSidePx);
+}
+
+/* ---------------------------------------------------------------- transizione dal globo */
+
+/** Vista del globo (engine): direzione della camera in coordinate del globo (Y = nord), distanza in raggi terrestri. */
+export type GlobeCam = { px: number; py: number; pz: number; dist: number; fovDeg: number; height: number };
+
+const DEG = Math.PI / 180;
+type V3 = [number, number, number];
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const nrm = (a: V3): V3 => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+
+/**
+ * Matrice (righe) che porta un vettore del globo (x = lat 0 lon 0, y = nord, z = −lon 90°E) nel mondo della scena,
+ * dato il tempo siderale di Greenwich (ore) e l'obliquità dell'eclittica (gradi).
+ */
+export function globeToWorld(gmstHours: number, obliquityDeg: number) {
+  const th = gmstHours * 15 * DEG, e = obliquityDeg * DEG;
+  return (v: V3): V3 => {
+    // globo → ECEF → equatoriale di data (rotazione siderale) → eclittica → mondo (X, Y = polo eclittica, Z = −y)
+    const X = v[0], Y = -v[2], Z = v[1];
+    const xq = X * Math.cos(th) - Y * Math.sin(th);
+    const yq = X * Math.sin(th) + Y * Math.cos(th);
+    const zq = Z;
+    const ye = yq * Math.cos(e) + zq * Math.sin(e);
+    const ze = -yq * Math.sin(e) + zq * Math.cos(e);
+    return [xq, ze, -ye];
+  };
+}
+
+/**
+ * Camera della scena che riproduce la vista del globo: stessa direzione di osservazione, stesso nord in alto (roll),
+ * stessa grandezza apparente della Terra (focale della scena focalPx, raggio della Terra nella scena earthRF).
+ */
+export function camFromGlobe(g: GlobeCam, toWorld: (v: V3) => V3, earth: { X: number; Z: number }, earthRF: number, focalPx: number): Cam {
+  const b = nrm(toWorld(nrm([g.px, g.py, g.pz])));
+  const pitch = Math.asin(Math.max(-1, Math.min(1, b[1]))) / DEG;
+  const yaw = Math.atan2(b[0], b[2]) / DEG;
+  const north = nrm(toWorld([0, 1, 0]));
+  const { right, up } = cameraBasis(yaw, pitch);
+  const np = nrm([north[0] - b[0] * dot(north, b), north[1] - b[1] * dot(north, b), north[2] - b[2] * dot(north, b)]);
+  const roll = Math.atan2(-dot(np, right as unknown as V3), dot(np, up as unknown as V3)) / DEG;
+  const fg = g.height / 2 / Math.tan((g.fovDeg / 2) * DEG);
+  return { tx: earth.X, tz: earth.Z, dist: g.dist * earthRF * (focalPx / fg), yaw, pitch, roll, whole: 0, stage: 1 };
+}

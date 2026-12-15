@@ -102,6 +102,8 @@ export type SolarView = {
   dist?: number;
   tx?: number;
   tz?: number;
+  /** v32 · rotazione della camera attorno all'asse di vista (gradi): serve alla transizione dal globo (nord in alto). */
+  roll?: number;
 };
 
 /** Distanza predefinita della camera 3D (unità f, Nettuno = 1): prospettiva leggera, come la Terra vista da lontano. */
@@ -113,25 +115,32 @@ export const PITCH_MAX = 90;
 export type Projected = { x: number; y: number; /** Fattore di prospettiva: > 1 più vicino della media. */ s: number; /** Profondità. */ z: number };
 
 /** Base della camera 3D: destra, alto, verso la camera (assi del mondo: X, Y = polo nord dell'eclittica, Z). */
-export function cameraBasis(yawDeg: number, pitchDeg: number) {
+export function cameraBasis(yawDeg: number, pitchDeg: number, rollDeg = 0) {
   const y = (yawDeg * Math.PI) / 180;
   const p = (pitchDeg * Math.PI) / 180;
   const sy = Math.sin(y), cy = Math.cos(y), sp = Math.sin(p), cp = Math.cos(p);
+  const r0 = [cy, 0, -sy] as const;
+  const u0 = [-sp * sy, cp, -sp * cy] as const;
+  const back = [cp * sy, sp, cp * cy] as const;
+  if (!rollDeg) return { right: r0, up: u0, back };
+  const r = (rollDeg * Math.PI) / 180;
+  const cr = Math.cos(r), sr = Math.sin(r);
   return {
-    right: [cy, 0, -sy] as const,
-    up: [-sp * sy, cp, -sp * cy] as const,
-    back: [cp * sy, sp, cp * cy] as const,
+    right: [r0[0] * cr + u0[0] * sr, r0[1] * cr + u0[1] * sr, r0[2] * cr + u0[2] * sr] as const,
+    up: [-r0[0] * sr + u0[0] * cr, -r0[1] * sr + u0[1] * cr, -r0[2] * sr + u0[2] * cr] as const,
+    back,
   };
 }
 
 /** Punto del mondo (unità f) → pixel, con la camera 3D della vista (pinhole: a distanza `dist` vale la scala k·Rx). */
 export function project3(X: number, Y: number, Z: number, v: SolarView): Projected {
   const D = v.dist ?? CAM_DIST;
-  const { right, up, back } = cameraBasis(v.yaw ?? 0, v.pitch ?? 90);
+  const { right, up, back } = cameraBasis(v.yaw ?? 0, v.pitch ?? 90, v.roll ?? 0);
   const dx = X - (v.tx ?? 0), dy = Y, dz = Z - (v.tz ?? 0);
   const xc = dx * right[0] + dy * right[1] + dz * right[2];
   const yc = dx * up[0] + dy * up[1] + dz * up[2];
-  const zc = Math.max(1e-3, D - (dx * back[0] + dy * back[1] + dz * back[2]));
+  // v32: soglia proporzionale alla distanza (in scala reale la camera arriva a pochi milionesimi di f).
+  const zc = Math.max(1e-3 * Math.min(1, D), D - (dx * back[0] + dy * back[1] + dz * back[2]));
   const F = v.k * v.Rx * D;
   return { x: v.cx + v.panX + (F * xc) / zc, y: v.cy + v.panY - (F * yc) / zc, s: D / zc, z: zc };
 }

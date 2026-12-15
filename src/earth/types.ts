@@ -116,6 +116,9 @@ export type EarthApi = {
   setMissionFilter: (f: "earth" | "solar" | "all" | null) => void;
   /** Con la vista Sistema solare la scena 3D si ferma (nessun rendering). */
   setSolar: (on: boolean) => void;
+  /** v32 · vista del globo per la transizione verso il Sistema solare: direzione della camera (coordinate del globo),
+   * distanza in raggi terrestri, campo visivo verticale e altezza della scena in pixel. */
+  globeCam: () => { px: number; py: number; pz: number; dist: number; fovDeg: number; height: number } | null;
   /** Quanti satelliti sono «terrestri» (apogeo ≤ 384.400 km) e quali vanno oltre. */
   satSummary: () => { near: number; far: { name: string; norad: number; apogeeKm: number }[] };
 };

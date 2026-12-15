@@ -11,16 +11,27 @@ Globo interattivo di Terra e Luna.
 
 Interfaccia in italiano. I dati restano nel browser.
 La copia statica per GitHub Pages è in `docs/`: `index.html`, `style.css`, il bundle versionato `app-v<N>.js`
-(oggi `app-v31.js`), `sw.js` (cache `earthtrip-v<N>` più `earth-assets-v1` per texture e dati dei CDN), `manifest.json` e le icone.
+(oggi `app-v32.js`), `sw.js` (cache `earthtrip-v<N>` più `earth-assets-v1` per texture e dati dei CDN), `manifest.json` e le icone.
 
 ## Sviluppo e build
 
 - `npm run dev`: app di sviluppo (TanStack Start) su `http://localhost:8080`.
 - `npm run build:docs -- 31`: rigenera `docs/` con `vite.client.config.ts` (bundle IIFE + `style.css` estratto),
-  rinomina il bundle in `app-v31.js`, cancella i bundle precedenti, copia le icone della PWA da `public/` e aggiorna
+  rinomina il bundle in `app-v32.js`, cancella i bundle precedenti, copia le icone della PWA da `public/` e aggiorna
   `index.html` e `sw.js`. Script: `scripts/build-docs.mjs`.
 - `npm run lint`, `npm run typecheck`.
 - Le versioni sono descritte in `CHANGELOG.md`.
+
+## Sistema solare esplorabile (v32)
+
+- **Transizione continua.** «Sistema solare» non taglia più dal globo alla mappa: la camera parte dalla stessa vista del globo (Terra stessa dimensione e orientamento, nord in alto), la scena 3D compare sopra il globo e la camera si allontana (volo con curva smootherstep e distanza interpolata in scala logaritmica, 3,2 s). «Torna alla Terra» fa il percorso inverso (2,6 s) e solo alla fine dissolve sul globo. Con `prefers-reduced-motion` la transizione è istantanea.
+- **Proporzioni vere.** Raggi di Sole, pianeti, lune principali e anelli sono quelli reali, in un modulo unico (`src/earth/bodies.ts`, con unit test: Giove/Terra ≈ 11,2; Sole/Terra ≈ 109; anello A di Saturno ≈ 2,27 R; Luna/Terra ≈ 0,273). I corpi hanno la stessa scala in entrambe le modalità.
+- **Distanze non in scala, dimensioni in scala.** Scelta: distanza dal Sole `r = log10(1 + d/0,2 UA)` normalizzata (monotona, Mercurio ≠ Sole), dichiarata nella didascalia «Distanze non in scala · dimensioni in scala». Le orbite delle lune sono compresse (`y = x` fino a 4 raggi planetari, poi `4 + 3,5·ln(x/4)`, monotona) ma sempre fuori dal pianeta e dagli anelli. L'interruttore **Scala reale** usa distanze e dimensioni vere: i corpi diventano puntini con marcatore ed etichetta.
+- **Volo sul pianeta.** Sfere 3D illuminate dal Sole (ombra degli anelli, atmosfere, inclinazione e rotazione IAU, rotazione accelerata ×3600), lune con etichette cliccabili e scheda, doppio clic o doppio tocco per volare su un pianeta, tasti **Vista d'insieme** e **Torna alla Terra**. Rotazione, spostamento e zoom con mouse e touch (pizzico, due dita).
+- **Texture.** [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0), 2k convertite in WebP e salvate in `public/textures/` (15 file, circa 1,1 MB; varianti 1k per i dispositivi leggeri). Si caricano solo quando il pianeta è sullo schermo (caricamento pigro) e sono in cache del service worker (`earthtrip-textures-v1`). L'attribuzione è nella scheda del pianeta. Mercurio, Venere, Marte, Giove, Saturno (+ anello), Urano, Nettuno, Sole e Luna hanno texture; le altre lune hanno **texture procedurali** (non sono foto); Terra come nel globo (CDN).
+- **Prestazioni.** Origine mobile (floating origin) e piani near/far dinamici contro i salti numerici; sfere a 32/96 segmenti, risoluzione limitata a 1,5× sui dispositivi leggeri.
+- Test: `src/earth/bodies.test.ts` (13 test) e, fuori dal repo, e2e Playwright `v32.mjs` (campiona la distanza camera durante la transizione).
+- Barra Astro sotto i 480 px / finestre basse: il Pannello aperto non è più coperto dalla barra Astro.
 
 ## Sistema solare (v30)
 
