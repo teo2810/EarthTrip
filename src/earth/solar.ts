@@ -307,7 +307,7 @@ export const PLANETS: Planet[] = [
     facts: [
       "Il pianeta più grande: la sua massa è 318 volte quella della Terra.",
       "Ruota in meno di 10 ore, più in fretta di ogni altro pianeta.",
-      "Ha 95 lune note e un sottile sistema di anelli.",
+      "Ha decine di lune note (numero nella scheda) e un sottile sistema di anelli.",
     ],
   },
   {
@@ -318,7 +318,7 @@ export const PLANETS: Planet[] = [
     facts: [
       "I suoi anelli sono fatti soprattutto di ghiaccio d'acqua.",
       "La densità media è 687 kg/m³, meno dell'acqua: galleggerebbe.",
-      "Ha 274 lune note, tra cui Titano.",
+      "Ha centinaia di lune note (numero nella scheda), tra cui Titano.",
     ],
   },
   {
@@ -329,7 +329,7 @@ export const PLANETS: Planet[] = [
     facts: [
       "Ruota quasi sdraiato sull'orbita, con l'asse inclinato di 97,8°.",
       "Un anno dura 84 anni terrestri: ogni polo ha circa 42 anni di luce e 42 di buio.",
-      "Ha 28 lune note e anelli sottili.",
+      "Ha decine di lune note (numero nella scheda) e anelli sottili.",
     ],
   },
   {
