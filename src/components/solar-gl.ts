@@ -59,7 +59,7 @@ export type GlFrame = {
 };
 
 export type MoonScreen = { id: MoonId; parent: PlanetId; x: number; y: number; rPx: number; show: boolean };
-export type GlStats = { textures: string[]; spheres: Record<string, number>; frames: number; continuous: boolean };
+export type GlStats = { textures: string[]; spheres: Record<string, number>; frames: number; continuous: boolean; prepMs: number; programs: number[] };
 
 /* ---------------------------------------------------------------- shader */
 
@@ -263,6 +263,12 @@ export class SolarGL {
   private sphereLo = new THREE.SphereGeometry(1, 32, 16);
   private sphereHi = new THREE.SphereGeometry(1, 96, 48);
   private loader = new THREE.TextureLoader();
+  /** v32b · decodifica delle immagini fuori dal thread principale (createImageBitmap), dove c'è. */
+  private bitmapLoader: THREE.ImageBitmapLoader | null =
+    typeof createImageBitmap === "function" ? new THREE.ImageBitmapLoader().setOptions({ imageOrientation: "flipY", premultiplyAlpha: "none" }) : null;
+  /** Durata della preparazione (shader compilati, texture della Terra caricate), per i test e2e. */
+  prepMs = -1;
+  prepPrograms = -1;
   private textureCache = new Map<string, Promise<THREE.Texture | null>>();
   private loaded: string[] = [];
   private spinT = 0;
@@ -273,9 +279,15 @@ export class SolarGL {
   private sunPos = new THREE.Vector3();
   onMoons: ((list: MoonScreen[]) => void) | null = null;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, opts: { light?: boolean } = {}) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "low-power" });
     this.renderer.setClearColor(0x000000, 0);
+    // v32b · buffer di disegno della dimensione giusta subito (allocarlo è costoso): non durante il primo volo.
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (cw > 1 && ch > 1) {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, opts.light ? 1.5 : 2));
+      this.renderer.setSize(cw, ch, false);
+    }
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera.matrixAutoUpdate = false;
     this.scene.add(this.world);
@@ -426,7 +438,7 @@ export class SolarGL {
   stats(): GlStats {
     const spheres: Record<string, number> = {};
     for (const [id, e] of this.bodies) spheres[id] = e.mesh.geometry === this.sphereHi ? 96 : 32;
-    return { textures: [...this.loaded], spheres, frames: this.frames, continuous: this.continuous };
+    return { textures: [...this.loaded], spheres, frames: this.frames, continuous: this.continuous, prepMs: this.prepMs, programs: [this.prepPrograms, this.renderer.info.programs?.length ?? -1] };
   }
 
   /** Tempo simulato delle rotazioni (ms). */
@@ -446,6 +458,28 @@ export class SolarGL {
 
   private texture(url: string): Promise<THREE.Texture | null> {
     let p = this.textureCache.get(url);
+    if (!p && this.bitmapLoader) {
+      const bl = this.bitmapLoader;
+      p = new Promise((resolve) => {
+        bl.setCrossOrigin("anonymous");
+        bl.load(
+          url,
+          (bmp) => {
+            const t = new THREE.Texture(bmp as ImageBitmap);
+            // l'ImageBitmap è già capovolta (imageOrientation: flipY): WebGL ignora UNPACK_FLIP_Y per le bitmap
+            t.flipY = false;
+            t.colorSpace = THREE.SRGBColorSpace;
+            t.anisotropy = 4;
+            t.needsUpdate = true;
+            this.loaded.push(url.split("/").pop() || url);
+            resolve(t);
+          },
+          undefined,
+          () => resolve(null),
+        );
+      });
+      this.textureCache.set(url, p);
+    }
     if (!p) {
       p = new Promise((resolve) => {
         this.loader.load(
@@ -529,6 +563,70 @@ export class SolarGL {
     // Lune senza texture libera: crateri procedurali sulla tinta reale (dichiarato nel README).
     m.mat.uniforms.map.value = proceduralTexture(m.id, "#" + m.color.getHexString());
     m.mat.uniforms.hasMap.value = 1;
+  }
+
+  /**
+   * v32b · Preparazione prima della transizione: compila gli shader di tutti i materiali (in parallelo dove il driver
+   * lo permette) e carica e invia alla GPU le texture della Terra, una per fotogramma. Così il primo volo non si
+   * blocca a metà per compilare o decodificare.
+   */
+  prepare(): Promise<void> {
+    const t0 = performance.now();
+    const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    const earth = this.bodies.get("terra");
+    if (earth) this.loadBodyTexture(earth, true);
+    const texs = [EARTH_TEX.day, EARTH_TEX.night, EARTH_TEX.clouds].map((u) => this.texture(u));
+    // Compilazione un programma per fotogramma: compile() avvia la compilazione di tutti i materiali; il primo uso
+    // (uniform e attributi) è il punto in cui il driver aspetta il link. Fatto qui, a pezzi, non nel primo disegno.
+    const compile = (async () => {
+      await frame();
+      // le nubi della Terra cambiano programma quando ricevono la texture: si compila già con la texture
+      const clouds = await texs[2];
+      if (clouds && earth?.clouds) {
+        const cm = earth.clouds.material as THREE.MeshLambertMaterial;
+        if (!cm.map) {
+          cm.map = clouds;
+          cm.needsUpdate = true;
+        }
+      }
+      let mats: Iterable<THREE.Material> = [];
+      try {
+        mats = this.renderer.compile(this.scene, this.camera) as unknown as Iterable<THREE.Material>;
+      } catch {
+        return; // si compila al primo disegno
+      }
+      const seen = new Set<unknown>();
+      let slice = performance.now();
+      for (const m of mats) {
+        const prog = (this.renderer.properties.get(m) as { currentProgram?: { getUniforms?: () => unknown; getAttributes?: () => unknown } }).currentProgram;
+        // molti materiali condividono lo stesso programma: si aspetta un fotogramma solo per i programmi nuovi
+        if (!prog || seen.has(prog)) continue;
+        seen.add(prog);
+        // budget di ~40 ms per fotogramma: i programmi piccoli si fanno insieme, quelli grandi da soli
+        if (performance.now() - slice > 40) {
+          await frame();
+          slice = performance.now();
+        }
+        try {
+          prog?.getUniforms?.();
+          prog?.getAttributes?.();
+        } catch {
+          // un errore di shader si vede comunque al primo disegno
+        }
+      }
+    })();
+    const upload = (async () => {
+      for (const p of texs) {
+        const t = await p;
+        if (!t) continue;
+        await frame();
+        this.renderer.initTexture(t);
+      }
+    })();
+    return Promise.all([compile, upload]).then(() => {
+      this.prepMs = Math.round(performance.now() - t0);
+      this.prepPrograms = this.renderer.info.programs?.length ?? -1;
+    });
   }
 
   /** Chiede un disegno al prossimo fotogramma (più richieste nello stesso fotogramma = un solo disegno). */

@@ -307,7 +307,7 @@ export const PLANETS: Planet[] = [
     facts: [
       "Il pianeta più grande: la sua massa è 318 volte quella della Terra.",
       "Ruota in meno di 10 ore, più in fretta di ogni altro pianeta.",
-      "Ha decine di lune note (numero nella scheda) e un sottile sistema di anelli.",
+      "Le quattro lune maggiori (Io, Europa, Ganimede e Callisto) le scoprì Galileo nel 1610; ha anche un sottile sistema di anelli.",
     ],
   },
   {
@@ -318,7 +318,7 @@ export const PLANETS: Planet[] = [
     facts: [
       "I suoi anelli sono fatti soprattutto di ghiaccio d'acqua.",
       "La densità media è 687 kg/m³, meno dell'acqua: galleggerebbe.",
-      "Ha centinaia di lune note (numero nella scheda), tra cui Titano.",
+      "Titano, la sua luna più grande, ha un'atmosfera più densa di quella terrestre.",
     ],
   },
   {
@@ -329,7 +329,7 @@ export const PLANETS: Planet[] = [
     facts: [
       "Ruota quasi sdraiato sull'orbita, con l'asse inclinato di 97,8°.",
       "Un anno dura 84 anni terrestri: ogni polo ha circa 42 anni di luce e 42 di buio.",
-      "Ha decine di lune note (numero nella scheda) e anelli sottili.",
+      "Le sue lune portano nomi di personaggi di Shakespeare e di Pope; ha anche anelli sottili.",
     ],
   },
   {

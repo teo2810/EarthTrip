@@ -350,3 +350,13 @@ test("lune: conteggi NASA 2026", () => {
   const m = Object.fromEntries(PLANETS.map((p) => [p.id, p.moons]));
   assert.deepEqual(m, { mercurio: 0, venere: 0, terra: 1, marte: 2, giove: 115, saturno: 293, urano: 29, nettuno: 16 });
 });
+
+test("curiosità: niente testo di servizio e nessun numero di lune che contraddica la scheda", () => {
+  for (const p of PLANETS) {
+    for (const f of p.facts) {
+      assert.ok(!/numero nella scheda|\(.*scheda.*\)/i.test(f), p.id + ": " + f);
+      const m = /(\d[\d.]*)\s+lune/.exec(f);
+      if (m) assert.equal(Number(m[1].replace(/\./g, "")), p.moons, p.id + ": " + f);
+    }
+  }
+});

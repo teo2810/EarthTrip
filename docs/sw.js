@@ -2,26 +2,10 @@
 const CACHE = "earthtrip-v32";
 // Texture, GeoJSON e TLE dai CDN: cache separata che sopravvive ai rilasci.
 const ASSETS_CACHE = "earth-assets-v1";
-// v32 · texture dei pianeti in locale (Solar System Scope, CC BY 4.0): cache propria, scaricate in anticipo senza
-// bloccare l'installazione. La lista la scrive scripts/build-docs.mjs.
+// v32b · texture dei pianeti in locale (Solar System Scope, CC BY 4.0): cache propria riempita SOLO all'uso
+// (cache-first al primo caricamento di ogni texture). Niente download anticipato: chi non apre il Sistema solare non
+// scarica nulla; offline restano le texture già viste.
 const TEX_CACHE = "earthtrip-textures-v1";
-const TEXTURES = [
-  "./textures/jupiter-1k.webp",
-  "./textures/jupiter.webp",
-  "./textures/mars-1k.webp",
-  "./textures/mars.webp",
-  "./textures/mercury-1k.webp",
-  "./textures/mercury.webp",
-  "./textures/moon-1k.webp",
-  "./textures/moon.webp",
-  "./textures/neptune.webp",
-  "./textures/saturn-1k.webp",
-  "./textures/saturn-ring.webp",
-  "./textures/saturn.webp",
-  "./textures/sun.webp",
-  "./textures/uranus.webp",
-  "./textures/venus.webp",
-];
 const SHELL = [
   "./",
   "./index.html",
@@ -52,9 +36,6 @@ self.addEventListener("install", (e) => {
       .then(() => {
         caches.open(ASSETS_CACHE).then((c) =>
           Promise.all(WARM.map((url) => c.match(url).then((hit) => hit || fetch(url, { mode: "cors" }).then((res) => res.ok && c.put(url, res)).catch(() => {})))),
-        );
-        caches.open(TEX_CACHE).then((c) =>
-          Promise.all(TEXTURES.map((url) => c.match(url).then((hit) => hit || fetch(url).then((res) => res.ok && c.put(url, res)).catch(() => {})))),
         );
       }),
   );

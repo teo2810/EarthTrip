@@ -37,7 +37,7 @@ rmSync(join(docs, "__grok"), { recursive: true, force: true });
 
 const PUBLIC_ASSETS = ["favicon.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "og.jpg"];
 for (const name of PUBLIC_ASSETS) copyFileSync(join(root, "public", name), join(docs, name));
-// v32 · texture dei pianeti (Solar System Scope, CC BY 4.0): copiate in docs/textures e scaricate in anticipo dal SW.
+// v32 · texture dei pianeti (Solar System Scope, CC BY 4.0): copiate in docs/textures; il SW le mette in cache solo al primo uso (v32b).
 const texSrc = join(root, "public", "textures");
 const texDst = join(docs, "textures");
 rmSync(texDst, { recursive: true, force: true });
@@ -56,8 +56,7 @@ edit("index.html", (s) => s.replace(/app-v\d+\.js/g, bundle).replace(/style\.css
 edit("sw.js", (s) =>
   s
     .replace(/earthtrip-v\d+(-defense)?/g, `earthtrip-v${version}`)
-    .replace(/app-v\d+\.js/g, bundle)
-    .replace(/const TEXTURES = \[[^\]]*\];/, `const TEXTURES = [\n${textures.map((n) => `  "./textures/${n}",`).join("\n")}\n];`),
+    .replace(/app-v\d+\.js/g, bundle),
 );
 
 const kb = (f) => `${(statSync(join(docs, f)).size / 1024).toFixed(0)} KB`;

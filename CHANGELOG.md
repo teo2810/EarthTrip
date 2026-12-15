@@ -1,5 +1,15 @@
 # Changelog
 
+## v32b · 2026-12-15 (QA giro 1)
+
+- **Doppio clic affidabile**: la scheda si apre sopra la scena e non cambia scala né centro fra i due clic; il volo parte dopo la finestra del doppio clic (320 ms), poi il pianeta scivola nell'area libera accanto alla scheda. Doppio clic su X → vola su X con la scheda di X aperta.
+- **Hit test unico** (`src/earth/solar-hit.ts`): distanza in pixel dal disco proiettato, pianeti prima delle missioni, etichette cliccabili; elenco **Pianeti** nei comandi.
+- **844x390**: comandi in una colonna a icone che conta come ostacolo per l'inquadratura (nessun pianeta sotto un tasto). Telefono verticale: un'unica fascia di comandi in basso, scheda più bassa.
+- Scheda: «Curiosità» richiudibili (chiuse sotto 960x760), «Inquadra» e crediti sempre visibili, «Raggio equatoriale», credito CC BY nella scheda Luna, curiosità senza numeri di lune.
+- Service worker: texture messe in cache solo al primo uso (niente precaricamento di 1,1 MB).
+- Avvio più fluido: shader compilati e texture della Terra decodificate (ImageBitmap) e inviate alla GPU a pezzi prima della transizione.
+- Test: `solar-hit.test.ts` (9) + curiosità in `solar.test.ts`; e2e `v32b.mjs` (65).
+
 ## v32 · 2026-12-15
 
 - **Transizione continua** Terra → Sistema solare e ritorno: nessun taglio, camera animata a partire dalla vista del globo; rispetta `prefers-reduced-motion`.

@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from "react";
 import { Body, SiderealTime } from "astronomy-engine";
-import { Globe2, Minus, Plus, Scan, X } from "lucide-react";
+import { ChevronDown, Globe2, Minus, Orbit, Plus, Scan, X } from "lucide-react";
 import { SolarGL, type MoonScreen } from "@/components/solar-gl";
 import {
   AU_KM,
@@ -52,6 +52,7 @@ import {
 } from "@/earth/solar";
 import { BODIES, ECLIPTIC_OBLIQUITY, MOONS, MOON_BY_ID, SUN, bodyRadiusF, poleWorld, ringOuterRatio, type Moon, type MoonId } from "@/earth/bodies";
 import { camFromGlobe, distForExtent, flightAt, globeToWorld, makeFlight, type Cam, type Flight, type GlobeCam } from "@/earth/solar-cam";
+import { DBL_MS, isDoubleClick, nearestPlanet as nearestHit, pickTarget, type HitBody, type HitKind, type HitLabel } from "@/earth/solar-hit";
 
 export type FarSat = { name: string; norad: number; apogeeKm: number };
 export type SolarPhase = "enter" | "on" | "leave";
@@ -101,10 +102,24 @@ export const T_FADE = 450;
 
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-/** Parti dell'interfaccia che stanno sopra la scena: il rettangolo libero è ciò che resta. */
-const OBSTACLES = [".et-dock", ".et-top", ".et-astrobar", ".et-def-toggle", ".et-sol-card", ".et-sheet.is-open"];
+/**
+ * Parti dell'interfaccia che stanno sopra la scena: il rettangolo libero è ciò che resta.
+ * v32b: la scheda NON entra nell'inquadratura della vista d'insieme (scala fissa): aprirla non sposta né ridimensiona
+ * la scena fra i due clic di un doppio clic. Il suo rettangolo serve solo a centrare il pianeta inquadrato, con un
+ * passaggio animato che parte dopo la finestra del doppio clic.
+ */
+const BASE_OBS = [".et-dock", ".et-top", ".et-astrobar", ".et-def-toggle", ".et-sheet.is-open"];
+const CARD_OBS = [...BASE_OBS, ".et-sol-card"];
+const ZERO: Rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
+const sameRect = (a: Rect, b: Rect) => Math.abs(a.x0 - b.x0) < 1 && Math.abs(a.y0 - b.y0) < 1 && Math.abs(a.x1 - b.x1) < 1 && Math.abs(a.y1 - b.y1) < 1;
+/** Comandi sovrapposti alla scena, dato il rettangolo a cui si ancorano (coordinate della scena). */
+function ctlRects(anchor: Rect, low: boolean, nav: { w: number; h: number }, col: { w: number; h: number }): Rect[] {
+  if (anchor.x1 - anchor.x0 < 2) return [];
+  if (low) return col.w > 1 ? [{ x0: anchor.x0 + 8, y0: anchor.y0 + 4, x1: anchor.x0 + 8 + col.w, y1: anchor.y0 + 4 + col.h }] : [];
+  return nav.w > 1 ? [{ x0: anchor.x1 - 8 - nav.w, y0: anchor.y0 + 8, x1: anchor.x1 - 8, y1: anchor.y0 + 8 + nav.h }] : [];
+}
 
-function measureFree(stage: HTMLElement, obstacles: string[] = OBSTACLES): Rect {
+function measureFree(stage: HTMLElement, obstacles: string[] = BASE_OBS, extra: Rect[] = []): Rect {
   const sr = stage.getBoundingClientRect();
   const full: Rect = { x0: 0, y0: 0, x1: sr.width, y1: sr.height };
   const pad = 8;
@@ -118,6 +133,7 @@ function measureFree(stage: HTMLElement, obstacles: string[] = OBSTACLES): Rect 
     if (o.x1 <= 0 || o.x0 >= sr.width || o.y1 <= 0 || o.y0 >= sr.height) continue;
     obs.push(o);
   }
+  for (const e of extra) obs.push({ x0: e.x0 - pad, y0: e.y0 - pad, x1: e.x1 + pad, y1: e.y1 + pad });
   // Rettangolo libero più grande: si provano tutte le combinazioni di bordi dati dagli ostacoli (sono pochi).
   const xs = [...new Set([full.x0, full.x1, ...obs.flatMap((o) => [o.x0, o.x1]).filter((x) => x > full.x0 && x < full.x1)])].sort((a, b) => a - b);
   const ys = [...new Set([full.y0, full.y1, ...obs.flatMap((o) => [o.y0, o.y1]).filter((y) => y > full.y0 && y < full.y1)])].sort((a, b) => a - b);
@@ -150,12 +166,26 @@ function measureFree(stage: HTMLElement, obstacles: string[] = OBSTACLES): Rect 
 export function SolarView({ date, missions, dist, near, far, onEarthView, phase = "on", globe, onCover, onLeft, onDist }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [free, setFree] = useState<Rect>({ x0: 0, y0: 0, x1: 0, y1: 0 });
+  /** Rettangoli liberi: base (senza scheda, con i comandi) = scala e vista d'insieme; card = con la scheda aperta. */
+  const [free, setFree] = useState<Rect>(ZERO);
+  const [freeCard, setFreeCard] = useState<Rect>(ZERO);
+  /** Ancore dei comandi: senza scheda e con la scheda (si usa la seconda solo dopo la finestra del doppio clic). */
+  const [anchor0, setAnchor0] = useState<Rect>(ZERO);
+  const [anchorC, setAnchorC] = useState<Rect>(ZERO);
+  /** Didascalia sulle finestre basse: accanto alla barra Astro, fuori dalla scena. */
+  const [capLowBox, setCapLowBox] = useState<{ left: number; top: number; w: number } | null>(null);
   const [strip, setStrip] = useState(46);
   const [zoomW, setZoomW] = useState(140);
   /** Comandi sovrapposti alla scena (pulsante Difendi, zoom): le etichette non ci passano sotto. */
   const [uiObs, setUiObs] = useState<LabelBox[]>([]);
   const [selRaw, setSel] = useState<Sel | null>(null);
+  const [gl, setGl] = useState<"pending" | "on" | "off">("pending");
+  /** Shader compilati e texture della Terra pronte (o tempo scaduto): solo allora parte la transizione. */
+  const [glReady, setGlReady] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setGlReady(true), 2500);
+    return () => window.clearTimeout(id);
+  }, []);
   /** Camera (null = inquadratura intera automatica, segue l'area libera). */
   const [camRaw, setCam] = useState<Cam | null>(null);
   const [focus, setFocus] = useState<PlanetId | null>(null);
@@ -167,7 +197,6 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const dragRef = useRef({ moved: false });
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ d: number; mx: number; my: number } | null>(null);
-  const lastTap = useRef<{ t: number; x: number; y: number }>({ t: 0, x: 0, y: 0 });
 
   const layers = solarLayers(missions);
   // Una scelta che il filtro Missioni fa sparire non resta aperta.
@@ -195,11 +224,23 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     const measure = () => {
       const sr = stage.getBoundingClientRect();
       setSize((s) => (Math.round(s.w) === Math.round(sr.width) && Math.round(s.h) === Math.round(sr.height) ? s : { w: sr.width, h: sr.height }));
-      const low = stage.getBoundingClientRect().height <= 500;
-      const f = measureFree(stage);
-      setFree((o) =>
-        Math.abs(o.x0 - f.x0) < 1 && Math.abs(o.y0 - f.y0) < 1 && Math.abs(o.x1 - f.x1) < 1 && Math.abs(o.y1 - f.y1) < 1 ? o : f,
-      );
+      const low = sr.height <= 500;
+      const dims = (q: string) => {
+        const el = stage.querySelector(q) as HTMLElement | null;
+        if (!el || getComputedStyle(el).display === "none") return { w: 0, h: 0 };
+        const b = el.getBoundingClientRect();
+        return { w: b.width, h: b.height };
+      };
+      const nav = dims(".et-sol-nav");
+      const col = dims(".et-sol-col");
+      const a0 = measureFree(stage, BASE_OBS);
+      const aC = measureFree(stage, CARD_OBS);
+      const f = measureFree(stage, BASE_OBS, ctlRects(a0, low, nav, col));
+      const fc = measureFree(stage, CARD_OBS, ctlRects(aC, low, nav, col));
+      setAnchor0((o) => (sameRect(o, a0) ? o : a0));
+      setAnchorC((o) => (sameRect(o, aC) ? o : aC));
+      setFree((o) => (sameRect(o, f) ? o : f));
+      setFreeCard((o) => (sameRect(o, fc) ? o : fc));
       // Fascia in basso per didascalia e comandi di zoom: la scena non ci entra.
       const z = stage.querySelector(".et-sol-zoom") as HTMLElement | null;
       if (z) {
@@ -210,11 +251,20 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         const n = low ? 0 : z ? Math.round(z.getBoundingClientRect().height) + 8 : 46;
         return o === n ? o : n;
       });
+      // finestra bassa: la didascalia va a sinistra della barra Astro (spazio che la scena non usa)
+      let cl: { left: number; top: number; w: number } | null = null;
+      const ab = document.querySelector(".et-astrobar") as HTMLElement | null;
+      if (low && ab) {
+        const b = ab.getBoundingClientRect();
+        const w = Math.round(b.left - sr.left - 20);
+        if (w >= 120) cl = { left: 10, top: Math.round(b.top - sr.top + 4), w };
+      }
+      setCapLowBox((o) => (JSON.stringify(o) === JSON.stringify(cl) ? o : cl));
     };
     const measureUi = () => {
       const sr = stage.getBoundingClientRect();
       const boxes: LabelBox[] = [];
-      for (const q of [".et-def-toggle", ".et-sol-zoom", ".et-sol-nav", ".et-sol-caption", ".et-sol-card", ".et-astrobar", ".et-top", ".et-dock", ".et-sheet.is-open"]) {
+      for (const q of [".et-def-toggle", ".et-sol-zoom", ".et-sol-nav", ".et-sol-col", ".et-sol-caption", ".et-sol-card", ".et-astrobar", ".et-top", ".et-dock", ".et-sheet.is-open"]) {
         for (const el of document.querySelectorAll<HTMLElement>(q)) {
           if (getComputedStyle(el).display === "none" || getComputedStyle(el).visibility === "hidden") continue;
           const b = el.getBoundingClientRect();
@@ -231,7 +281,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       measureUi();
     });
     ro.observe(stage);
-    for (const s of OBSTACLES) {
+    for (const s of CARD_OBS) {
       const el = document.querySelector(s);
       if (el) ro.observe(el);
     }
@@ -241,6 +291,39 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       window.removeEventListener("resize", measure);
     };
   });
+
+  /* ---------------------------------------------------------------- scheda: niente salti fra due clic */
+  const hasCard = !!sel;
+  /** La scheda «conta» per inquadratura e comandi solo dopo la finestra del doppio clic (poi transizione animata). */
+  const [cardOn, setCardOn] = useState(false);
+  useEffect(() => {
+    if (hasCard === cardOn) return;
+    const id = window.setTimeout(() => setCardOn(hasCard), DBL_MS + 20);
+    return () => window.clearTimeout(id);
+  }, [hasCard, cardOn]);
+  const [frameK, setFrameK] = useState(0);
+  const frameKRef = useRef(0);
+  frameKRef.current = frameK;
+  useEffect(() => {
+    const to = cardOn ? 1 : 0;
+    const from = frameKRef.current;
+    if (from === to) return;
+    if (reducedMotion()) {
+      setFrameK(to);
+      return;
+    }
+    const t0 = performance.now();
+    let raf = 0;
+    const step = () => {
+      const k = Math.min(1, (performance.now() - t0) / 380);
+      const e = k * k * (3 - 2 * k);
+      setFrameK(from + (to - from) * e);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [cardOn]);
+  const anchor = cardOn && hasCard ? anchorC : anchor0;
 
   const dayKey = Math.floor(date.getTime() / 86_400_000);
   const paths = useMemo(() => PLANETS.map((p) => orbitPath(p, new Date(dayKey * 86_400_000 + 43_200_000), 120)), [dayKey]);
@@ -269,9 +352,13 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const D = cam.dist;
   const freeCx = free.x0 + fw / 2;
   const freeCy = free.y0 + fh / 2;
+  // Area con la scheda aperta: centra il corpo inquadrato (non la vista d'insieme), con il passaggio animato frameK.
+  const fwC = Math.max(0, freeCard.x1 - freeCard.x0);
+  const fhC = Math.max(0, freeCard.y1 - freeCard.y0 - strip);
+  const kC = fwC > 2 && fhC > 2 ? frameK * (1 - cam.whole) : 0;
   const view: View = {
-    cx: lerp(freeCx + cam.whole * fit.dx, size.w / 2, cam.stage),
-    cy: lerp(freeCy + cam.whole * fit.dy, size.h / 2, cam.stage),
+    cx: lerp(lerp(freeCx + cam.whole * fit.dx, freeCard.x0 + fwC / 2, kC), size.w / 2, cam.stage),
+    cy: lerp(lerp(freeCy + cam.whole * fit.dy, freeCard.y0 + fhC / 2, kC), size.h / 2, cam.stage),
     Rx: focal / D,
     Ry: Math.max(1e-9, (focal / D) * Math.sin((Math.max(5, pitch) * Math.PI) / 180)),
     k: 1,
@@ -343,8 +430,12 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const camFor = (id: PlanetId, mode: SolarScale = dist): Cam => {
     const w = planetWorld(id, date, mode);
     const b = BODIES[id];
-    const ext = bodyRadiusF(b.radiusKm, mode) * Math.max(1.15, ringOuterRatio(b) * 1.05);
-    const d = distForExtent(ext, focal, Math.max(160, Math.min(fw, fh)), 0.36);
+    // solo gli anelli ben visibili (Saturno) allargano l'inquadratura: quelli tenui di Giove e Urano no (v32b)
+    const ringR = b.rings.some((r) => r.opacity > 0.5) ? ringOuterRatio(b) : 1;
+    const ext = bodyRadiusF(b.radiusKm, mode) * Math.max(1.15, ringR * 1.05);
+    // il pianeta scelto apre la sua scheda: deve stare nell'area che resta libera con la scheda aperta
+    const room = fwC > 2 && fhC > 2 ? Math.min(fwC, fhC) : Math.min(fw, fh);
+    const d = distForExtent(ext, focal, Math.max(120, room), 0.36);
     const len = Math.hypot(w.X, w.Z) || 1;
     // verso il Sole, ruotato di 35° (non in piena luce: si vede il terminatore)
     const a = (35 * Math.PI) / 180;
@@ -380,8 +471,18 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   };
   const ready = size.w > 2 && size.h > 2 && fw > 2;
   const entered = useRef(false);
+  const startSet = useRef(false);
   useLayoutEffect(() => {
     if (phase !== "enter" || entered.current || !ready) return;
+    // camera subito sulla Terra del globo (la scena è ancora invisibile): nessuno stato intermedio «vista d'insieme»
+    if (!startSet.current) {
+      startSet.current = true;
+      const st = globeCam(date);
+      if (st) setCam(st);
+    }
+    // v32b: si aspetta la preparazione della scena 3D (shader e texture della Terra) senza bloccare la pagina:
+    // il globo resta visibile e interattivo, poi la transizione parte e non si ferma a metà.
+    if (gl === "pending" || (gl === "on" && !glReady)) return;
     entered.current = true;
     const start = globeCam(date);
     if (!start) {
@@ -404,7 +505,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     }, 30);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, ready]);
+  }, [phase, ready, gl, glReady]);
   const left = useRef(false);
   useEffect(() => {
     if (phase !== "leave" || left.current) return;
@@ -682,33 +783,147 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     zoomAt(viewRef.current.cx, viewRef.current.cy, f);
   };
 
-  const select = (s: Sel, forceFly = false) => {
-    if (dragRef.current.moved) return;
-    const same = sel && JSON.stringify(sel) === JSON.stringify(s);
-    setSel(same && !forceFly ? null : s);
-    // v32: scegliendo un pianeta la camera vola lì (sfera 3D, lune, anelli). Gli altri oggetti: si inquadrano col pulsante.
-    if (s.kind === "planet" && (!same || forceFly) && focus !== s.id) flyTo(s.id);
+  /* ---------------------------------------------------------------- clic, doppio clic e hit test (v32b) */
+  // Zone sensibili in coordinate di schermo: pianeti prima delle missioni, etichette cliccabili (src/earth/solar-hit.ts).
+  const hitBodies: HitBody[] = [];
+  for (const p of PLANETS) {
+    const q = planetPos.get(p.id)!;
+    if (q.front) hitBodies.push({ key: p.id, kind: "planet", x: q.x, y: q.y, r: Math.min(q.r, 4000) });
+  }
+  for (const row of probeRows) hitBodies.push({ key: row.probe.id, kind: "probe", x: row.x, y: row.y, r: 5 });
+  if (layers.earthCluster) hitBodies.push({ key: "cluster", kind: "cluster", x: clusterXY.x, y: clusterXY.y, r: 5 });
+  for (const row of farRows) hitBodies.push({ key: String(row.sat.norad), kind: "far", x: row.x, y: row.y, r: 4.5 });
+  const hitLabels: HitLabel[] = [];
+  for (const [id, b] of placed) {
+    let kind: HitKind | null = null;
+    let key = "";
+    if (id.startsWith("p-")) [kind, key] = ["planet", id.slice(2)];
+    else if (id === "m-cluster") [kind, key] = ["cluster", "cluster"];
+    else if (id.startsWith("m-far-")) [kind, key] = ["far", id.slice(6)];
+    else if (id.startsWith("m-")) [kind, key] = ["probe", id.slice(2)];
+    if (kind) hitLabels.push({ key, kind, x: b.x, y: b.y, w: b.w, h: b.h });
+  }
+  const targetOf = (kind: HitKind, key: string): Sel =>
+    kind === "planet"
+      ? { kind: "planet", id: key as PlanetId }
+      : kind === "probe"
+        ? { kind: "probe", id: key as Probe["id"] }
+        : kind === "cluster"
+          ? { kind: "cluster" }
+          : { kind: "far", norad: Number(key) };
+  const coarse = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+  const hitOpts = { minPlanetR: coarse || compact ? 18 : 14, probeR: coarse ? 12 : 10 };
+  const sameSel = (a: Sel | null, b: Sel | null) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+
+  // Il volo dopo un clic singolo parte alla fine della finestra del doppio clic: fra i due clic la scena è ferma.
+  const flyTimer = useRef(0);
+  const pendingFly = useRef<PlanetId | null>(null);
+  const flyToRef = useRef(flyTo);
+  flyToRef.current = flyTo;
+  const cancelFly = () => {
+    window.clearTimeout(flyTimer.current);
+    pendingFly.current = null;
+  };
+  const scheduleFly = (id: PlanetId, ms: number) => {
+    cancelFly();
+    pendingFly.current = id;
+    flyTimer.current = window.setTimeout(() => {
+      pendingFly.current = null;
+      flyToRef.current(id);
+    }, ms);
+  };
+  useEffect(() => () => window.clearTimeout(flyTimer.current), []);
+  const lastClick = useRef<{ t: number; x: number; y: number; target: Sel | null } | null>(null);
+
+  /** Sceglie un oggetto (scheda) e, se è un pianeta, ci vola dopo «delay» ms. */
+  const choose = (s: Sel, delay: number) => {
+    setSel(s);
+    if (s.kind === "planet" && (focus !== s.id || flying)) scheduleFly(s.id, delay);
+  };
+  /**
+   * Un solo gestore per clic e tocchi: il bersaglio si calcola dalle coordinate (pickTarget). Un evento sintetico
+   * senza coordinate (tastiera, script) usa l'elemento [data-hit] su cui è stato inviato.
+   */
+  const onSceneClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (dragRef.current.moved || phase === "leave") return;
+    const sr = stageRef.current?.getBoundingClientRect();
+    if (!sr) return;
+    const x = e.clientX - sr.left;
+    const y = e.clientY - sr.top;
+    const trusted = e.nativeEvent.isTrusted && (e.clientX !== 0 || e.clientY !== 0);
+    let target: Sel | null = null;
+    if (trusted) {
+      const h = pickTarget(x, y, hitBodies, hitLabels, hitOpts);
+      target = h ? targetOf(h.kind, h.key) : null;
+    } else {
+      const own = (e.target as Element).closest?.("[data-hit]")?.getAttribute("data-hit") ?? "";
+      const m = /^(planet|probe|far)-(.+)$/.exec(own);
+      target = own === "cluster" ? { kind: "cluster" } : m ? targetOf(m[1] as HitKind, m[2]) : null;
+    }
+    const now = performance.now();
+    const prev = lastClick.current;
+    const dbl = trusted ? isDoubleClick(prev, now, x, y) : !!prev && now - prev.t < DBL_MS && sameSel(prev.target, target);
+    if (dbl && prev) {
+      // Doppio clic: vale il bersaglio del PRIMO clic (la scena non si è mossa); nel vuoto, il pianeta più vicino.
+      lastClick.current = null;
+      let t = prev.target ?? target;
+      if (!t) {
+        const n = nearestHit(x, y, hitBodies);
+        if (n) t = { kind: "planet", id: n as PlanetId };
+      }
+      if (!t) return;
+      setSel(t);
+      if (t.kind === "planet") {
+        cancelFly();
+        if (focus !== t.id || flying) flyTo(t.id);
+      }
+      return;
+    }
+    lastClick.current = { t: now, x, y, target };
+    if (!target) {
+      cancelFly();
+      setSel(null);
+      return;
+    }
+    if (sameSel(sel, target) && (target.kind !== "planet" || (focus === target.id && !flying))) {
+      cancelFly();
+      setSel(null);
+      return;
+    }
+    choose(target, DBL_MS);
   };
   const keySelect = (s: Sel) => (e: RKeyboardEvent) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      setSel(s);
-      if (s.kind === "planet") flyTo(s.id);
+      choose(s, 30);
     }
   };
-  /** Doppio tocco (anche dove non c'è una zona sensibile): vola sul corpo più vicino al dito. */
-  const nearestPlanet = (x: number, y: number): PlanetId | null => {
-    let best: PlanetId | null = null;
-    let bd = 40;
-    for (const [id, q] of planetPos) {
-      if (!q.front) continue;
-      const d = Math.hypot(q.x - x, q.y - y) - Math.min(q.r, 300);
-      if (d < bd) {
-        bd = d;
-        best = id as PlanetId;
-      }
-    }
-    return best;
+  /** Elenco dei pianeti (scelta semplice anche quando i puntini sono vicini). */
+  const [listOpen, setListOpen] = useState(false);
+  /** «Curiosità» aperte di default solo dove c'è spazio (desktop alto): così «Inquadra» e i crediti restano visibili. */
+  const [curOpen, setCurOpen] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(min-width: 960px) and (min-height: 760px)").matches);
+  const colRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!listOpen) return;
+    const close = (ev: PointerEvent) => {
+      const t = ev.target as Element | null;
+      if (t?.closest?.(".et-sol-list, [data-testid=sol-planets]")) return;
+      setListOpen(false);
+    };
+    const esc = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setListOpen(false);
+    };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [listOpen]);
+  const pickFromList = (id: PlanetId) => {
+    setListOpen(false);
+    lastClick.current = null;
+    choose({ kind: "planet", id }, 30);
   };
 
   // Inquadra: vola sull'oggetto scelto.
@@ -744,7 +959,6 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   /* ---------------------------------------------------------------- scena 3D (three.js) */
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const moonLayer = useRef<HTMLDivElement>(null);
-  const [gl, setGl] = useState<"pending" | "on" | "off">("pending");
   const flyingRef = useRef(false);
   /** Etichette già piazzate e comandi: le etichette delle lune non ci finiscono sopra. */
   const moonObs = useRef<LabelBox[]>([]);
@@ -758,12 +972,17 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       if (!el) continue;
       let show = m.show && !flyingRef.current;
       const w = el.offsetWidth || 60;
-      const lx = m.x + Math.max(4, m.rPx) + 4, ly = m.y - 9;
+      const lw = layer.clientWidth || 1e9;
+      // a destra della luna; se esce dalla scena, a sinistra (le etichette restano dentro)
+      let lx = m.x + Math.max(4, m.rPx) + 4;
+      if (lx + w > lw - 4) lx = m.x - Math.max(4, m.rPx) - 4 - w;
+      const ly = m.y - 9;
+      if (lx < 4 || lx + w > lw - 4 || ly < 2 || ly + 18 > layer.clientHeight) show = false;
       if (show && taken.some((t) => Math.abs(t.y - m.y) < 16 && Math.abs(t.x - m.x) < (t.w + w) / 2 + 6)) show = false;
       if (show && moonObs.current.some((b) => lx < b.x + b.w && lx + w > b.x && ly < b.y + b.h && ly + 18 > b.y)) show = false;
       if (show) taken.push({ x: m.x, y: m.y, w });
       el.style.display = show ? "" : "none";
-      if (show) el.style.transform = "translate(" + Math.round(m.x + Math.max(4, m.rPx) + 4) + "px," + Math.round(m.y - 9) + "px)";
+      if (show) el.style.transform = "translate(" + Math.round(lx) + "px," + Math.round(ly) + "px)";
       el.dataset.x = String(Math.round(m.x));
       el.dataset.y = String(Math.round(m.y));
     }
@@ -772,9 +991,14 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     const c = canvasRef.current;
     if (!c) return;
     try {
-      glRef.current = new SolarGL(c);
-      glRef.current.onMoons = onMoons;
+      const light0 = !!window.matchMedia?.("(pointer: coarse)").matches || Math.min(c.clientWidth, c.clientHeight) < 600;
+      const g = new SolarGL(c, { light: light0 });
+      glRef.current = g;
+      g.onMoons = onMoons;
       setGl("on");
+      g.prepare().then(() => {
+        if (glRef.current === g) setGlReady(true);
+      });
     } catch {
       // Senza WebGL resta il disegno piatto in SVG (stessa proiezione 3D, senza sfere).
       setGl("off");
@@ -787,6 +1011,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const light = typeof window !== "undefined" && (window.matchMedia?.("(pointer: coarse)").matches || Math.min(size.w, size.h) < 600);
   useEffect(() => {
     if (!glRef.current || size.w < 2 || size.h < 2) return;
+    // prima della preparazione la scena è invisibile: niente disegni (compilerebbero gli shader in modo sincrono)
+    if (!glReady && phase === "enter" && !entered.current) return;
     glRef.current.draw({
       w: Math.round(size.w),
       h: Math.round(size.h),
@@ -817,7 +1043,10 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     w.__etSolar = {
       cam: () => ({ ...camRef.current }),
       view: () => ({ ...viewRef.current }),
-      flying: () => !!flightRef.current,
+      flying: () => !!flightRef.current || pendingFly.current !== null,
+      cardOn: () => cardOn,
+      frameK: () => frameK,
+      bodies: () => hitBodies.map((b) => ({ ...b })),
       focus: () => focus,
       stats: () => glRef.current?.stats() ?? null,
       planet: (id: PlanetId) => planetPos.get(id) ?? null,
@@ -836,10 +1065,50 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     axis = { x1: selXY.x - vx * L, y1: selXY.y - vy * L, x2: selXY.x + vx * L, y2: selXY.y + vy * L };
   }
   // Didascalia: da sinistra fino ai pulsanti di zoom; se lo spazio è troppo stretto (Pannello aperto) si nasconde.
-  const capLeft = Math.max(16, free.x0 + 16);
-  const capRoom = Math.round(free.x1 - 8 - zoomW - 12 - capLeft);
+  const capLeft = Math.max(16, anchor.x0 + 16);
+  const capRoom = Math.round(anchor.x1 - 8 - zoomW - 12 - capLeft);
   const caption = dist === "log" ? "Distanze non in scala · dimensioni in scala" : "Scala reale · distanze e dimensioni vere";
   const low = size.h > 0 && size.h <= 500;
+
+  /** Comandi a icona (finestre basse e telefono verticale). */
+  const iconBtns = (
+    <>
+      <button type="button" className="et-sol-zbtn" aria-label="Vista d'insieme: inquadra tutto il Sistema solare" title="Vista d'insieme" onClick={() => !busy && flyWhole()} disabled={busy} data-testid="sol-whole">
+        <Scan aria-hidden="true" />
+      </button>
+      <button type="button" className="et-sol-zbtn" aria-label="Torna alla Terra" title="Torna alla Terra" onClick={() => !busy && onEarthView()} disabled={phase === "leave"} data-testid="sol-earth">
+        <Globe2 aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={listOpen ? "et-sol-zbtn is-on" : "et-sol-zbtn"}
+        aria-label="Pianeti"
+        title="Pianeti"
+        aria-expanded={listOpen}
+        onClick={() => setListOpen((o) => !o)}
+        data-testid="sol-planets"
+      >
+        <Orbit aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={dist === "real" ? "et-sol-zbtn et-sol-real1 is-on" : "et-sol-zbtn et-sol-real1"}
+        aria-pressed={dist === "real"}
+        aria-label="Scala reale"
+        title={dist === "real" ? "Scala reale: distanze e dimensioni vere" : "Scala reale (ora: distanze compresse, dimensioni in scala)"}
+        onClick={() => onDist?.(dist === "real" ? "log" : "real")}
+        data-testid="sol-real"
+      >
+        1:1
+      </button>
+      <button type="button" className="et-sol-zbtn" aria-label="Avvicina" onClick={() => zoomCentre(1.4)}>
+        <Plus />
+      </button>
+      <button type="button" className="et-sol-zbtn" aria-label="Allontana" onClick={() => zoomCentre(1 / 1.4)}>
+        <Minus />
+      </button>
+    </>
+  );
 
   const probeSel = sel?.kind === "probe" ? probeRows.find((r) => r.probe.id === sel.id) : undefined;
   const farSel = sel?.kind === "far" ? far.find((f) => f.norad === sel.norad) : undefined;
@@ -869,30 +1138,10 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         aria-label="Sistema solare in 3D: trascina per ruotare, rotella o pizzico per lo zoom, Maiusc+trascina o due dita per spostare, doppio tocco su un pianeta per volarci"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={(e) => {
-          onPointerUp(e);
-          // doppio tocco sul telefono (il dblclick non arriva sempre con il touch)
-          if (e.pointerType === "touch" && !dragRef.current.moved) {
-            const now = performance.now();
-            const lt = lastTap.current;
-            if (now - lt.t < 320 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 30) {
-              const sr = stageRef.current?.getBoundingClientRect();
-              const id = sr ? nearestPlanet(e.clientX - sr.left, e.clientY - sr.top) : null;
-              if (id && !busy) select({ kind: "planet", id }, true);
-              lastTap.current = { t: 0, x: 0, y: 0 };
-            } else lastTap.current = { t: now, x: e.clientX, y: e.clientY };
-          }
-        }}
+        onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onWheel={onWheel}
-        onDoubleClick={(e) => {
-          const sr = stageRef.current?.getBoundingClientRect();
-          const id = sr ? nearestPlanet(e.clientX - sr.left, e.clientY - sr.top) : null;
-          if (id && !busy) select({ kind: "planet", id }, true);
-        }}
-        onClick={(e) => {
-          if (e.target === e.currentTarget && !dragRef.current.moved) setSel(null);
-        }}
+        onClick={onSceneClick}
       >
         <defs>
           <radialGradient id="et-sol-glow">
@@ -1000,7 +1249,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
             })
           : null}
 
-        {/* Zone sensibili: sempre ≥ 36 px */}
+        {/* Zone sensibili per tastiera e lettori di schermo: il clic lo risolve onSceneClick (pickTarget). */}
         {PLANETS.map((p) => {
           const xy = planetPos.get(p.id)!;
           if (!xy.front) return null;
@@ -1013,11 +1262,6 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
               aria-label={p.name + ", pianeta"}
               aria-pressed={selPlanet?.id === p.id}
               data-hit={"planet-" + p.id}
-              onClick={() => select({ kind: "planet", id: p.id })}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                select({ kind: "planet", id: p.id }, true);
-              }}
               onKeyDown={keySelect({ kind: "planet", id: p.id })}
             >
               <circle cx={xy.x} cy={xy.y} r={Math.min(Math.max(xy.r + 8, 18), 2000)} />
@@ -1032,7 +1276,6 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
             tabIndex={0}
             aria-label={row.probe.name + ", missione"}
             data-hit={"probe-" + row.probe.id}
-            onClick={() => select({ kind: "probe", id: row.probe.id })}
             onKeyDown={keySelect({ kind: "probe", id: row.probe.id })}
           >
             <circle cx={row.x} cy={row.y} r={11} />
@@ -1045,7 +1288,6 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
             tabIndex={0}
             aria-label="Orbita terrestre, satelliti raccolti"
             data-hit="cluster"
-            onClick={() => select({ kind: "cluster" })}
             onKeyDown={keySelect({ kind: "cluster" })}
           >
             <circle cx={clusterXY.x} cy={clusterXY.y} r={11} />
@@ -1059,7 +1301,6 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
             tabIndex={0}
             aria-label={row.sat.name + ", oltre l'orbita lunare"}
             data-hit={"far-" + row.sat.norad}
-            onClick={() => select({ kind: "far", norad: row.sat.norad })}
             onKeyDown={keySelect({ kind: "far", norad: row.sat.norad })}
           >
             <circle cx={row.x} cy={row.y} r={10} />
@@ -1084,56 +1325,124 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         ))}
       </div>
 
-      <div className="et-sol-nav" style={{ top: free.y0 + 8, right: Math.max(8, size.w - free.x1 + 8) }}>
-        <button type="button" className="et-text-btn" onClick={() => !busy && flyWhole()} disabled={busy} data-testid="sol-whole">
-          <Scan aria-hidden="true" /> Vista d'insieme
-        </button>
-        <button type="button" className="et-text-btn" onClick={() => !busy && onEarthView()} disabled={phase === "leave"} data-testid="sol-earth">
-          <Globe2 aria-hidden="true" /> Torna alla Terra
-        </button>
-      </div>
-
-      <div
-        className="et-sol-caption"
-        style={{ left: capLeft, top: free.y1 - strip + 8, height: strip - 12, maxWidth: capRoom, display: capRoom < 110 || low ? "none" : undefined }}
-        data-testid="sol-caption"
-      >
-        {caption}
-      </div>
-      <div
-        className="et-sol-zoom"
-        style={
-          low
-            ? { right: Math.max(8, size.w - free.x1 + 8), top: free.y0 + 52, flexDirection: "row" }
-            : { right: Math.max(0, size.w - free.x1) + 8, top: free.y1 - strip + 4 }
-        }
-      >
-        <button
-          type="button"
-          className={dist === "real" ? "et-sol-zbtn et-sol-real is-on" : "et-sol-zbtn et-sol-real"}
-          aria-pressed={dist === "real"}
-          title={dist === "real" ? "Scala reale: distanze e dimensioni vere" : "Distanze compresse, dimensioni in scala"}
-          onClick={() => onDist?.(dist === "real" ? "log" : "real")}
-          data-testid="sol-real"
-        >
-          Scala reale
-        </button>
-        <button type="button" className="et-sol-zbtn" aria-label="Avvicina" onClick={() => zoomCentre(1.4)}>
-          <Plus />
-        </button>
-        <button type="button" className="et-sol-zbtn" aria-label="Allontana" onClick={() => zoomCentre(1 / 1.4)}>
-          <Minus />
-        </button>
-        <button type="button" className="et-sol-zbtn" aria-label="Inquadra tutto il Sistema solare" onClick={() => !busy && flyWhole()}>
-          <Scan />
-        </button>
-      </div>
       {low ? (
-        <div className="et-sol-caption is-low" data-testid="sol-caption-low" style={{ left: free.x0 + 12, top: free.y0 + 8, height: 36, maxWidth: Math.max(120, size.w - free.x0 - 12 - 340) }}>{dist === "log" ? "Distanze non in scala · dimensioni in scala" : "Scala reale"}
+        // Finestra bassa (telefono in orizzontale): tutti i comandi in una colonna compatta a sinistra, fuori dalla scena
+        // (la colonna è un ostacolo per l'inquadratura: nessun pianeta ci finisce sotto).
+        <div
+          className="et-sol-col"
+          ref={colRef}
+          style={{ left: anchor.x0 + 8, top: anchor.y0 + 4, maxHeight: Math.max(80, anchor.y1 - anchor.y0 - 8) }}
+          data-testid="sol-controls"
+        >
+          {iconBtns}
+        </div>
+      ) : compact ? (
+        // Telefono verticale: una sola fascia in basso con i comandi a icona (niente riga in alto: la scena resta grande).
+        <>
+          <div
+            className="et-sol-caption is-compact"
+            style={{ left: capLeft, top: anchor.y1 - strip + 4, height: strip - 8, maxWidth: capRoom, display: capRoom < 80 ? "none" : undefined }}
+            data-testid="sol-caption"
+          >
+            {caption}
+          </div>
+          <div className="et-sol-zoom is-icons" style={{ right: Math.max(0, size.w - anchor.x1) + 8, top: anchor.y1 - strip + 4 }} data-testid="sol-controls">
+            {iconBtns}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="et-sol-nav" style={{ top: anchor.y0 + 8, right: Math.max(8, size.w - anchor.x1 + 8) }} data-testid="sol-controls">
+            <button type="button" className="et-text-btn" onClick={() => !busy && flyWhole()} disabled={busy} data-testid="sol-whole">
+              <Scan aria-hidden="true" /> Vista d'insieme
+            </button>
+            <button type="button" className="et-text-btn" onClick={() => !busy && onEarthView()} disabled={phase === "leave"} data-testid="sol-earth">
+              <Globe2 aria-hidden="true" /> Torna alla Terra
+            </button>
+            <button
+              type="button"
+              className={listOpen ? "et-text-btn is-on" : "et-text-btn"}
+              aria-expanded={listOpen}
+              onClick={() => setListOpen((o) => !o)}
+              data-testid="sol-planets"
+            >
+              <Orbit aria-hidden="true" /> Pianeti
+            </button>
+          </div>
+          <div
+            className="et-sol-caption"
+            style={{ left: capLeft, top: anchor.y1 - strip + 8, height: strip - 12, maxWidth: capRoom, display: capRoom < 110 ? "none" : undefined }}
+            data-testid="sol-caption"
+          >
+            {caption}
+          </div>
+          <div className="et-sol-zoom" style={{ right: Math.max(0, size.w - anchor.x1) + 8, top: anchor.y1 - strip + 4 }}>
+            <button
+              type="button"
+              className={dist === "real" ? "et-sol-zbtn et-sol-real is-on" : "et-sol-zbtn et-sol-real"}
+              aria-pressed={dist === "real"}
+              title={dist === "real" ? "Scala reale: distanze e dimensioni vere" : "Distanze compresse, dimensioni in scala"}
+              onClick={() => onDist?.(dist === "real" ? "log" : "real")}
+              data-testid="sol-real"
+            >
+              Scala reale
+            </button>
+            <button type="button" className="et-sol-zbtn" aria-label="Avvicina" onClick={() => zoomCentre(1.4)}>
+              <Plus />
+            </button>
+            <button type="button" className="et-sol-zbtn" aria-label="Allontana" onClick={() => zoomCentre(1 / 1.4)}>
+              <Minus />
+            </button>
+            <button type="button" className="et-sol-zbtn" aria-label="Inquadra tutto il Sistema solare" onClick={() => !busy && flyWhole()}>
+              <Scan />
+            </button>
+          </div>
+        </>
+      )}
+      {low ? (
+        <div
+          className="et-sol-caption is-low"
+          data-testid="sol-caption-low"
+          style={
+            capLowBox
+              ? { left: capLowBox.left, top: capLowBox.top, maxWidth: capLowBox.w }
+              : { left: anchor.x0 + 60, top: anchor.y0 + 4, maxWidth: Math.max(120, size.w - anchor.x0 - 60 - 220) }
+          }
+        >
+          {dist === "log" ? "Distanze non in scala · dimensioni in scala" : "Scala reale"}
+        </div>
+      ) : null}
+      {listOpen ? (
+        <div
+          className="et-sol-list"
+          role="menu"
+          aria-label="Pianeti"
+          data-testid="sol-list"
+          style={
+            low
+              ? { left: anchor.x0 + 8 + (colRef.current?.offsetWidth ?? 80) + 8, top: anchor.y0 + 4 }
+              : compact
+                ? { right: Math.max(8, size.w - anchor.x1 + 8), bottom: Math.max(8, size.h - (anchor.y1 - strip) + 4) }
+                : { right: Math.max(8, size.w - anchor.x1 + 8), top: anchor.y0 + 8 + 44 }
+          }
+        >
+          {PLANETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="menuitem"
+              className={selPlanet?.id === p.id ? "is-sel" : undefined}
+              onClick={() => pickFromList(p.id)}
+              data-testid={"sol-pick-" + p.id}
+            >
+              <i className="et-sol-dot" style={{ background: p.color }} />
+              {p.name}
+            </button>
+          ))}
         </div>
       ) : null}
 
-      {selPlanet ? <PlanetCard planet={selPlanet} date={date} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
+      {selPlanet ? <PlanetCard planet={selPlanet} date={date} curOpen={curOpen} onCur={setCurOpen} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
       {moonSel ? <MoonCard moon={moonSel} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
       {probeSel ? <ProbeCard row={probeSel} date={date} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
       {sel?.kind === "cluster" ? (
@@ -1163,7 +1472,7 @@ function CardHead({ title, sub, color, onClose }: { title: string; sub: string; 
   );
 }
 
-function PlanetCard({ planet: p, date, onClose, onFrame }: { planet: Planet; date: Date; onClose: () => void; onFrame: () => void }) {
+function PlanetCard({ planet: p, date, curOpen, onCur, onClose, onFrame }: { planet: Planet; date: Date; curOpen: boolean; onCur: (open: boolean) => void; onClose: () => void; onFrame: () => void }) {
   const s = helioState(p.body, date);
   const isEarth = p.id === "terra";
   const dEarth = isEarth ? 0 : earthDistanceMkm(p.body, date);
@@ -1210,7 +1519,7 @@ function PlanetCard({ planet: p, date, onClose, onFrame }: { planet: Planet; dat
           <dd>{p.axisNote}</dd>
         </div>
         <div>
-          <dt>Raggio</dt>
+          <dt>Raggio equatoriale</dt>
           <dd>{nfIt.format(Math.round(BODIES[p.id].radiusKm))} km{isEarth ? "" : " · " + comma(BODIES[p.id].radiusKm / BODIES.terra.radiusKm, 2) + " × Terra"}</dd>
         </div>
         <div>
@@ -1218,19 +1527,22 @@ function PlanetCard({ planet: p, date, onClose, onFrame }: { planet: Planet; dat
           <dd>{p.moons === 0 ? "nessuna" : nfIt.format(p.moons)}</dd>
         </div>
       </dl>
-      <div className="et-sol-cur">
-        <h3>Curiosità</h3>
+      <details className="et-sol-cur" open={curOpen} onToggle={(e) => onCur((e.currentTarget as HTMLDetailsElement).open)}>
+        <summary data-testid="sol-cur">
+          <h3>Curiosità</h3>
+          <ChevronDown aria-hidden="true" />
+        </summary>
         <ul>
           {p.facts.map((f) => (
             <li key={f}>{f}</li>
           ))}
         </ul>
-      </div>
+      </details>
       <div className="et-card-actions">
         <button type="button" className="et-text-btn is-on" onClick={onFrame}>
           Inquadra
         </button>
-        <span className="et-sol-src">
+        <span className="et-sol-src" data-testid="sol-src">
           Fonte: NASA NSSDC · Texture:{" "}
           <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">
             Solar System Scope
@@ -1377,7 +1689,20 @@ function MoonCard({ moon: m, onClose, onFrame }: { moon: Moon; onClose: () => vo
         <button type="button" className="et-text-btn is-on" onClick={onFrame}>
           Inquadra {parent.name}
         </button>
-        <span className="et-sol-src">Fonte: NASA/JPL SSD</span>
+        <span className="et-sol-src" data-testid="sol-src">
+          Fonte: NASA/JPL SSD ·{" "}
+          {m.id === "luna" ? (
+            <>
+              Texture:{" "}
+              <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">
+                Solar System Scope
+              </a>{" "}
+              (CC BY 4.0)
+            </>
+          ) : (
+            "texture procedurale"
+          )}
+        </span>
       </div>
     </article>
   );
