@@ -9,6 +9,7 @@ import {
   LUNAR_APOGEE_KM,
   NEPTUNE_AU,
   PLANETS,
+  SUN_INFO,
   fmtMkm,
   PROBES,
   apogeeKmFromElements,
@@ -359,4 +360,13 @@ test("curiosità: niente testo di servizio e nessun numero di lune che contraddi
       if (m) assert.equal(Number(m[1].replace(/\./g, "")), p.moons, p.id + ": " + f);
     }
   }
+});
+
+test("v33 · SUN_INFO: dati NASA coerenti e distanza Terra–Sole ≈ 150 mln km", () => {
+  assert.equal(SUN_INFO.name, "Sole");
+  assert.equal(SUN_INFO.radiusKm, 696_340);
+  assert.ok(SUN_INFO.facts.length >= 3);
+  for (const f of SUN_INFO.facts) assert.ok(!/\(numero/i.test(f));
+  const d = earthDistanceMkm(Body.Sun, new Date("2026-12-17T12:00:00Z"));
+  assert.ok(d > 146 && d < 153, "distanza Terra–Sole attesa ~147-152 mln km, ottenuta " + d);
 });

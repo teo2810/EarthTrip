@@ -74,3 +74,33 @@ test("doppio clic: entro il tempo e la distanza", () => {
   assert.equal(isDoubleClick({ t: 100, x: 10, y: 10 }, 100 + DBL_MS + 1, 10, 10), false);
   assert.equal(isDoubleClick({ t: 100, x: 10, y: 10 }, 200, 60, 10), false);
 });
+
+test("v33 · Sole cliccabile da sfera ed etichetta + nearestPlanet", () => {
+  const bodies: HitBody[] = [
+    { key: "sun", kind: "sun", x: 500, y: 400, r: 22 },
+    { key: "mercurio", kind: "planet", x: 560, y: 400, r: 4 },
+  ];
+  const labels: HitLabel[] = [{ key: "sun", kind: "sun", x: 480, y: 350, w: 40, h: 16 }];
+  assert.deepEqual(pickTarget(500, 400, bodies, labels), { key: "sun", kind: "sun", via: "body" });
+  assert.deepEqual(pickTarget(495, 358, bodies, labels), { key: "sun", kind: "sun", via: "label" });
+  assert.equal(nearestPlanet(510, 430, bodies, 40), "sun");
+});
+
+test("v33 · sfera 3D della Luna cliccabile accanto alla Terra", () => {
+  const bodies: HitBody[] = [
+    { key: "terra", kind: "planet", x: 400, y: 300, r: 30 },
+    { key: "luna", kind: "moon", x: 460, y: 300, r: 8 },
+  ];
+  assert.deepEqual(pickTarget(460, 300, bodies, []), { key: "luna", kind: "moon", via: "body" });
+  assert.deepEqual(pickTarget(400, 300, bodies, []), { key: "terra", kind: "planet", via: "body" });
+});
+
+test("v33 · N3: tocco sull'etichetta di Venere non rubato dal margine invisibile di Marte", () => {
+  const bodies: HitBody[] = [
+    { key: "venere", kind: "planet", x: 180, y: 200, r: 4 },
+    { key: "marte", kind: "planet", x: 210, y: 200, r: 4 },
+  ];
+  const labels: HitLabel[] = [{ key: "venere", kind: "planet", x: 196, y: 192, w: 44, h: 14 }];
+  // Il punto (202, 198) è dentro l'etichetta VENERE ma fuori dal disco di Marte (d=8.2 > r=4), pur dentro minPlanetR=14 di Marte
+  assert.deepEqual(pickTarget(202, 198, bodies, labels), { key: "venere", kind: "planet", via: "label" });
+});

@@ -1,5 +1,13 @@
 # Changelog
 
+## v33 · 2026-12-17
+
+- **Tabellone record arcade anni '90** (`src/earth/arcade-lb.ts`, `src/components/arcade-leaderboard.tsx`, `src/styles/arcade-lb.css`): pulsante **Tabellone** accanto a **Difendi la Terra** senza sovrapposizioni su desktop e mobile; modale top 10 CRT con inserimento sigla 3 lettere su nuovo record a fine partita e fallback in memoria se `localStorage` è bloccato; incluso nella build di `docs/`.
+- **Sole selezionabile + sfera 3D Luna cliccabile**: il Sole si seleziona da sfera 3D, etichetta e cima dell'elenco **Pianeti**, con scheda NASA completa (distanza live ~150 mln km / ~1 UA, fotosfera, rotazione, raggio equatoriale 696.340 km, curiosità, «Inquadra», crediti CC BY 4.0) e zoom 3D senza clipping. Anche la sfera 3D della Luna apre direttamente la scheda Luna.
+- **Navigazione 3D migliorata** (`stepDamping` in `src/earth/solar-cam.ts`): orbita con inerzia, pan con tasto destro (senza menu contestuale) o Maiusc+trascina, zoom a rotellina morbido con smorzamento, su mobile 1 dito orbita e 2 dita pizzico + pan insieme; rispetta `prefers-reduced-motion`.
+- **Fix QA residui v32b**: N1 (360x640 e 375x667 con Astro + scheda: pianeta centrato e comandi dentro schermo), N2 (320x568 scena ampia e pianeti distribuiti), N3 (priorità etichette sui margini invisibili), N4 (voci elenco Pianeti 36–44 px al tocco, z-index sopra Astro), N5 (844x390 etichetta e scheda Nettuno senza tagli).
+- Test: unit 141/141 (`arcade-lb.test.ts` + nuovi test Sole/Luna/N3/damping), e2e `v33.mjs` 42/42 con 0 errori console. Service worker `earthtrip-v33` (texture solo all'uso).
+
 ## v32b · 2026-12-15 (QA giro 1)
 
 - **Doppio clic affidabile**: la scheda si apre sopra la scena e non cambia scala né centro fra i due clic; il volo parte dopo la finestra del doppio clic (320 ms), poi il pianeta scivola nell'area libera accanto alla scheda. Doppio clic su X → vola su X con la scheda di X aperta.

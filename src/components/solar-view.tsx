@@ -21,6 +21,7 @@ import {
   PLANETS,
   PLANET_BY_ID,
   PROBES,
+  SUN_INFO,
   cameraBasis,
   drawRadius,
   earthDistanceMkm,
@@ -50,8 +51,8 @@ import {
   type SolarScale,
   type SolarView as View,
 } from "@/earth/solar";
-import { BODIES, ECLIPTIC_OBLIQUITY, MOONS, MOON_BY_ID, SUN, bodyRadiusF, poleWorld, ringOuterRatio, type Moon, type MoonId } from "@/earth/bodies";
-import { camFromGlobe, distForExtent, flightAt, globeToWorld, makeFlight, type Cam, type Flight, type GlobeCam } from "@/earth/solar-cam";
+import { BODIES, ECLIPTIC_OBLIQUITY, MOONS, MOON_BY_ID, SUN, bodyRadiusF, moonOffset, poleWorld, ringOuterRatio, type Moon, type MoonId } from "@/earth/bodies";
+import { ZERO_VEL, camFromGlobe, distForExtent, flightAt, globeToWorld, makeFlight, stepDamping, type Cam, type CamVel, type Flight, type GlobeCam } from "@/earth/solar-cam";
 import { DBL_MS, isDoubleClick, nearestPlanet as nearestHit, pickTarget, type HitBody, type HitKind, type HitLabel } from "@/earth/solar-hit";
 
 export type FarSat = { name: string; norad: number; apogeeKm: number };
@@ -77,7 +78,10 @@ type Props = {
   onDist?: (s: SolarScale) => void;
 };
 
+type FocusTarget = PlanetId | "sun";
+
 type Sel =
+  | { kind: "sun" }
   | { kind: "planet"; id: Planet["id"] }
   | { kind: "probe"; id: Probe["id"] }
   | { kind: "cluster" }
@@ -108,7 +112,7 @@ const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia
  * la scena fra i due clic di un doppio clic. Il suo rettangolo serve solo a centrare il pianeta inquadrato, con un
  * passaggio animato che parte dopo la finestra del doppio clic.
  */
-const BASE_OBS = [".et-dock", ".et-top", ".et-astrobar", ".et-def-toggle", ".et-sheet.is-open"];
+const BASE_OBS = [".et-dock", ".et-top", ".et-astrobar", ".et-def-cluster", ".et-def-toggle", ".et-lb-toggle", ".et-sheet.is-open"];
 const CARD_OBS = [...BASE_OBS, ".et-sol-card"];
 const ZERO: Rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
 const sameRect = (a: Rect, b: Rect) => Math.abs(a.x0 - b.x0) < 1 && Math.abs(a.y0 - b.y0) < 1 && Math.abs(a.x1 - b.x1) < 1 && Math.abs(a.y1 - b.y1) < 1;
@@ -137,29 +141,49 @@ function measureFree(stage: HTMLElement, obstacles: string[] = BASE_OBS, extra: 
   // Rettangolo libero più grande: si provano tutte le combinazioni di bordi dati dagli ostacoli (sono pochi).
   const xs = [...new Set([full.x0, full.x1, ...obs.flatMap((o) => [o.x0, o.x1]).filter((x) => x > full.x0 && x < full.x1)])].sort((a, b) => a - b);
   const ys = [...new Set([full.y0, full.y1, ...obs.flatMap((o) => [o.y0, o.y1]).filter((y) => y > full.y0 && y < full.y1)])].sort((a, b) => a - b);
-  let best = full;
+  let best: Rect | null = null;
   let bestArea = -1;
-  // Si sceglie il rettangolo in cui il sistema disegnato è più grande (non solo l'area del rettangolo):
-  // così una finestra bassa ma larga non perde la larghezza per un ostacolo in un angolo.
+  // v33 · soglie minime (evitano fessure laterali di pochi px su telefoni bassi 360x640/375x667 e 320x568).
+  const minW = Math.min(120, Math.max(40, sr.width - 16));
+  const minH = Math.min(72, Math.max(40, sr.height - 16));
   const squashMin = sr.height > 0 && sr.height <= 500 ? 0.3 : 0.64;
+  const stripEst = sr.height <= 500 ? 0 : sr.height <= 700 ? 32 : 46;
   const score = (c: Rect) => {
-    const { Rx, Ry } = fitRadii(c.x1 - c.x0, c.y1 - c.y0 - 46, 14, squashMin);
+    const { Rx, Ry } = fitRadii(c.x1 - c.x0, Math.max(24, c.y1 - c.y0 - stripEst), 10, squashMin);
     return Rx * Ry;
   };
   for (let i = 0; i < xs.length; i += 1)
-    for (let j = i + 1; j < xs.length; j += 1)
+    for (let j = i + 1; j < xs.length; j += 1) {
+      if (xs[j] - xs[i] < minW) continue;
       for (let k = 0; k < ys.length; k += 1)
         for (let l = k + 1; l < ys.length; l += 1) {
+          if (ys[l] - ys[k] < minH) continue;
           const c = { x0: xs[i], x1: xs[j], y0: ys[k], y1: ys[l] };
           if (obs.some((o) => o.x0 < c.x1 && o.x1 > c.x0 && o.y0 < c.y1 && o.y1 > c.y0)) continue;
           // a parità di dimensione del sistema vince il rettangolo più largo (scena centrata)
-          const area = score(c) * 1e6 + (c.x1 - c.x0);
+          const area = score(c) * 1e6 + (c.x1 - c.x0) * 10 + (c.y1 - c.y0);
           if (area > bestArea) {
             bestArea = area;
             best = c;
           }
         }
-  return best;
+    }
+  if (best) return best;
+  // Fallback per schermi molto stretti o bassi (es. 320x568 o 360x640 con Astro + scheda):
+  // fascia orizzontale piena fra gli ostacoli in alto e quelli in basso, sempre centrata e mai larga 0.
+  let topY = 8;
+  let botY = Math.max(80, sr.height - 8);
+  for (const o of obs) {
+    const cy = (o.y0 + o.y1) / 2;
+    if (cy < sr.height * 0.52) topY = Math.max(topY, Math.min(o.y1, sr.height * 0.52));
+    else botY = Math.min(botY, Math.max(o.y0, sr.height * 0.48));
+  }
+  if (botY - topY < 76) {
+    const mid = Math.max(46, Math.min(sr.height - 46, (topY + botY) / 2));
+    topY = Math.max(4, mid - 44);
+    botY = Math.min(sr.height - 4, mid + 44);
+  }
+  return { x0: 4, y0: topY, x1: Math.max(44, sr.width - 4), y1: Math.max(topY + 60, botY) };
 }
 
 
@@ -188,8 +212,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   }, []);
   /** Camera (null = inquadratura intera automatica, segue l'area libera). */
   const [camRaw, setCam] = useState<Cam | null>(null);
-  const [focus, setFocus] = useState<PlanetId | null>(null);
-  const flightRef = useRef<{ f: Flight; focus: PlanetId | null; done?: () => void } | null>(null);
+  const [focus, setFocus] = useState<FocusTarget | null>(null);
+  const flightRef = useRef<{ f: Flight; focus: FocusTarget | null; done?: () => void } | null>(null);
   const [flying, setFlying] = useState(false);
   const [opaque, setOpaque] = useState(phase !== "enter");
   // fase effettiva: "enter" finché la camera non ha finito di allontanarsi dalla Terra
@@ -202,7 +226,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   // Una scelta che il filtro Missioni fa sparire non resta aperta.
   const sel: Sel | null = !selRaw
     ? null
-    : selRaw.kind === "planet" || selRaw.kind === "moon"
+    : selRaw.kind === "sun" || selRaw.kind === "planet" || selRaw.kind === "moon"
       ? selRaw
       : selRaw.kind === "cluster"
         ? layers.earthCluster
@@ -264,7 +288,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     const measureUi = () => {
       const sr = stage.getBoundingClientRect();
       const boxes: LabelBox[] = [];
-      for (const q of [".et-def-toggle", ".et-sol-zoom", ".et-sol-nav", ".et-sol-col", ".et-sol-caption", ".et-sol-card", ".et-astrobar", ".et-top", ".et-dock", ".et-sheet.is-open"]) {
+      for (const q of [".et-def-cluster", ".et-def-toggle", ".et-lb-toggle", ".et-sol-zoom", ".et-sol-nav", ".et-sol-col", ".et-sol-caption", ".et-sol-card", ".et-astrobar", ".et-top", ".et-dock", ".et-sheet.is-open"]) {
         for (const el of document.querySelectorAll<HTMLElement>(q)) {
           if (getComputedStyle(el).display === "none" || getComputedStyle(el).visibility === "hidden") continue;
           const b = el.getBoundingClientRect();
@@ -346,7 +370,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     const s = helioState(PLANET_BY_ID[id].body, d);
     return polarToWorld(s.lonDeg, scaleRadius(s.rAu, mode));
   };
-  const focusW = focus && !flying ? planetWorld(focus) : null;
+  const focusWorld = (id: FocusTarget, d: Date = date, mode: SolarScale = dist) => (id === "sun" ? { X: 0, Z: 0 } : planetWorld(id, d, mode));
+  const focusW = focus && !flying ? focusWorld(focus) : null;
   const pitch = cam.pitch;
   const yaw = cam.yaw;
   const D = cam.dist;
@@ -391,16 +416,31 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     return (r * focal) / Math.max(1e-12, q.z);
   };
 
-  /* ---------------------------------------------------------------- voli */
+  /* ---------------------------------------------------------------- voli e smorzamento (v33) */
   const reduced = reducedMotion();
+  const velRef = useRef<CamVel>(ZERO_VEL);
+  const dampRafRef = useRef(0);
+  const wheelPtRef = useRef<{ x: number; y: number } | null>(null);
+  const lastDragRef = useRef<{ t: number; dx: number; dy: number; pan: boolean } | null>(null);
+  const stopDamping = useCallback(() => {
+    if (dampRafRef.current) {
+      cancelAnimationFrame(dampRafRef.current);
+      dampRafRef.current = 0;
+    }
+    velRef.current = ZERO_VEL;
+    wheelPtRef.current = null;
+  }, []);
+  useEffect(() => () => stopDamping(), [stopDamping]);
+
   const fly = useCallback(
-    (to: Cam, ms: number, nextFocus: PlanetId | null, done?: () => void) => {
+    (to: Cam, ms: number, nextFocus: FocusTarget | null, done?: () => void) => {
+      stopDamping();
       const from = camRef.current;
       flightRef.current = { f: makeFlight(from, to, reduced ? 0 : ms, performance.now()), focus: nextFocus, done };
       setFocus(null);
       setFlying(true);
     },
-    [reduced],
+    [reduced, stopDamping],
   );
   useEffect(() => {
     if (!flying) return;
@@ -427,14 +467,19 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
    * Camera che inquadra un pianeta (con gli anelli): dal lato del Sole (emisfero illuminato, un po' di fase) e, per i
    * pianeti con anelli, ~28° sopra il piano degli anelli, così si vedono aperti.
    */
-  const camFor = (id: PlanetId, mode: SolarScale = dist): Cam => {
+  const camFor = (id: FocusTarget, mode: SolarScale = dist): Cam => {
+    const room = fwC > 2 && fhC > 2 ? Math.min(fwC, fhC) : Math.min(fw, fh);
+    if (id === "sun") {
+      const ext = bodyRadiusF(SUN.radiusKm, mode) * 1.18;
+      const d = distForExtent(ext, focal, Math.max(120, room), 0.34);
+      return { tx: 0, tz: 0, dist: Math.max(bodyRadiusF(SUN.radiusKm, mode) * 1.55, d), yaw: camRef.current.yaw, pitch: clampPitch(22), roll: 0, whole: 0, stage: 0 };
+    }
     const w = planetWorld(id, date, mode);
     const b = BODIES[id];
     // solo gli anelli ben visibili (Saturno) allargano l'inquadratura: quelli tenui di Giove e Urano no (v32b)
     const ringR = b.rings.some((r) => r.opacity > 0.5) ? ringOuterRatio(b) : 1;
     const ext = bodyRadiusF(b.radiusKm, mode) * Math.max(1.15, ringR * 1.05);
     // il pianeta scelto apre la sua scheda: deve stare nell'area che resta libera con la scheda aperta
-    const room = fwC > 2 && fhC > 2 ? Math.min(fwC, fhC) : Math.min(fw, fh);
     const d = distForExtent(ext, focal, Math.max(120, room), 0.36);
     const len = Math.hypot(w.X, w.Z) || 1;
     // verso il Sole, ruotato di 35° (non in piena luce: si vede il terminatore)
@@ -458,7 +503,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     const pitchT = clampPitch(Math.max(12, (Math.asin(by / bl) * 180) / Math.PI));
     return { tx: w.X, tz: w.Z, dist: d, yaw: yawT, pitch: pitchT, roll: 0, whole: 0, stage: 0 };
   };
-  const flyTo = (id: PlanetId) => fly(camFor(id), T_FLY, id);
+  const flyTo = (id: FocusTarget) => fly(camFor(id), T_FLY, id);
   const flyWhole = () => fly({ ...whole, yaw: 0 }, T_FLY, null, () => setCam(null));
 
   /* ---------------------------------------------------------------- transizione col globo */
@@ -535,7 +580,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     prevDist.current = dist;
     if (focus && camRaw) {
       const k = bodyRadiusF(1, dist) / bodyRadiusF(1, was);
-      const w = planetWorld(focus);
+      const w = focusWorld(focus);
       setCam({ ...camRaw, dist: camRaw.dist * k, tx: w.X, tz: w.Z });
     } else {
       setCam(null);
@@ -545,10 +590,14 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   }, [dist]);
 
   /* ---------------------------------------------------------------- zoom */
-  const focusR = focus ? bodyRadiusF(BODIES[focus].radiusKm, dist) : 0;
-  const dMin = focus ? focusR * 1.3 : dist === "log" ? 0.004 : 0.00002;
+  const focusR = focus ? bodyRadiusF(focus === "sun" ? SUN.radiusKm : BODIES[focus].radiusKm, dist) : 0;
+  const dMin = focus ? focusR * (focus === "sun" ? 1.45 : 1.3) : dist === "log" ? 0.004 : 0.00002;
   const dMax = CAM_DIST * 2.5;
   const clampD = (d: number) => Math.min(dMax, Math.max(dMin, d));
+  const dMinRef = useRef(dMin);
+  dMinRef.current = dMin;
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
   /** Zoom attorno a un punto dello schermo (rotella, pizzico): la camera si avvicina; il punto sotto il dito resta lì. */
   const zoomAt = (sx: number, sy: number, factor: number) => {
     const c = camRef.current;
@@ -582,6 +631,40 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     const kk = 1 / Math.max(0.2, Math.sin((Math.max(8, c.pitch) * Math.PI) / 180));
     setFocus(null);
     setCam({ ...c, tx: c.tx - (right[0] * dx - (fwd[0] / fl) * dy * kk) * s, tz: c.tz - (right[2] * dx - (fwd[2] / fl) * dy * kk) * s });
+  };
+  const zoomAtRef = useRef(zoomAt);
+  zoomAtRef.current = zoomAt;
+  const startDamping = () => {
+    if (reduced || dampRafRef.current) return;
+    let last = performance.now();
+    const tick = () => {
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      const cur = camRef.current;
+      const vel = velRef.current;
+      const { cam: next, vel: nextVel, active } = stepDamping(cur, vel, dt, {
+        dMin: dMinRef.current,
+        dMax,
+        pitchMin: PITCH_MIN,
+        pitchMax: PITCH_MAX,
+        lambda: 11,
+      });
+      velRef.current = nextVel;
+      if (wheelPtRef.current && !focusRef.current && Math.abs(next.dist - cur.dist) > 1e-12) {
+        const factor = cur.dist / next.dist;
+        zoomAtRef.current(wheelPtRef.current.x, wheelPtRef.current.y, factor);
+      } else {
+        setCam(next);
+      }
+      if (active) {
+        dampRafRef.current = requestAnimationFrame(tick);
+      } else {
+        dampRafRef.current = 0;
+        wheelPtRef.current = null;
+      }
+    };
+    dampRafRef.current = requestAnimationFrame(tick);
   };
 
   /* ---------------------------------------------------------------- oggetti sulla scena */
@@ -694,8 +777,10 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   }
   // Il Sole è un marcatore come gli altri: la sua etichetta passa dallo stesso algoritmo (e non finisce nel bagliore).
   const sunPx = pxRadius(0, 0, 0, bodyRadiusF(SUN.radiusKm, dist));
+  const sunFront = depthOf(0, 0, 0) > D * 0.02 && sunPx < 5000;
   const sunR = Math.max(compact ? 7 : 9, Math.min(sunPx, 4000));
-  if (sun.z > 0) items.push({ id: "sun", x: sun.x, y: sun.y, r: Math.min(sunR * 1.5, 400), w: cw(4, true) + 4, h: fs + 5, prio: 70 });
+  const selSun = sel?.kind === "sun";
+  if (sunFront) items.push({ id: "sun", x: sun.x, y: sun.y, r: Math.min(sunR * 1.35, 400), w: cw(4, true) + 4, h: fs + 5, prio: selSun ? 135 : 70 });
   // Tratti delle orbite e della fascia, proiettati: le etichette li evitano.
   const lines: { x: number; y: number }[][] = flying ? [] : paths.map((path) => path.map((q) => projectPolar(q.lonDeg, scaleRadius(q.rAu, dist), view)));
   if (!flying) lines.push(Array.from({ length: 73 }, (_, i) => projectPolar(i * 5, scaleRadius(2.7, dist), view)));
@@ -728,6 +813,12 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     };
   }, []);
   const onPointerDown = (e: RPointerEvent<SVGSVGElement>) => {
+    stopDamping();
+    lastDragRef.current = null;
+    if (flying && phase === "on") {
+      flightRef.current = null;
+      setFlying(false);
+    }
     if (e.pointerType !== "touch") pointers.current.clear();
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     dragRef.current.moved = false;
@@ -747,8 +838,10 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       if (!dragRef.current.moved && Math.hypot(dx, dy) < 5) return;
       dragRef.current.moved = true;
       pointers.current.set(e.pointerId, cur);
+      const isPan = e.shiftKey || (e.buttons & 6) !== 0;
+      lastDragRef.current = { t: performance.now(), dx, dy, pan: isPan };
       // trascinare ruota la camera attorno al punto inquadrato; con Maiusc o tasto destro/centrale si sposta la vista
-      if (e.shiftKey || (e.buttons & 6) !== 0) panBy(dx, dy);
+      if (isPan) panBy(dx, dy);
       else setCam({ ...camRef.current, yaw: camRef.current.yaw - dx * 0.35, pitch: clampPitch(camRef.current.pitch + dy * 0.3) });
     } else if (pointers.current.size === 2 && gesture.current && sr) {
       pointers.current.set(e.pointerId, cur);
@@ -758,37 +851,105 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       const my = (a.y + b.y) / 2;
       if (gesture.current.d > 0 && d > 0) {
         dragRef.current.moved = true;
-        // Due dita: pizzico = zoom attorno al punto medio, spostamento del punto medio = sposta la vista.
+        // Due dita: pizzico (zoom attorno al punto medio) e spostamento del punto medio (pan) insieme.
         const factor = d / gesture.current.d;
+        const mdx = mx - gesture.current.mx;
+        const mdy = my - gesture.current.my;
         if (Math.abs(factor - 1) > 0.002) zoomAt(mx - sr.left, my - sr.top, factor);
-        else if (!focus) panBy(mx - gesture.current.mx, my - gesture.current.my);
+        if (Math.hypot(mdx, mdy) > 0.5 && (!focus || Math.hypot(mdx, mdy) > 3)) panBy(mdx, mdy);
         gesture.current = { d, mx, my };
       }
     }
   };
   const onPointerUp = (e: RPointerEvent<SVGSVGElement>) => {
+    const wasSingle = pointers.current.size === 1;
     pointers.current.delete(e.pointerId);
     if (pointers.current.size < 2) gesture.current = null;
+    if (wasSingle && dragRef.current.moved && lastDragRef.current && !reduced && !busy) {
+      const ld = lastDragRef.current;
+      if (performance.now() - ld.t < 75 && Math.hypot(ld.dx, ld.dy) > 1.5) {
+        if (ld.pan) {
+          const c = camRef.current;
+          const { right, up } = cameraBasis(c.yaw, c.pitch, c.roll);
+          const fwd = [up[0], 0, up[2]];
+          const fl = Math.hypot(fwd[0], fwd[2]) || 1;
+          const s = (c.dist / focal) * 28;
+          const kk = 1 / Math.max(0.2, Math.sin((Math.max(8, c.pitch) * Math.PI) / 180));
+          velRef.current = {
+            ...velRef.current,
+            dTx: -(right[0] * ld.dx - (fwd[0] / fl) * ld.dy * kk) * s,
+            dTz: -(right[2] * ld.dx - (fwd[2] / fl) * ld.dy * kk) * s,
+          };
+          startDamping();
+        } else {
+          velRef.current = {
+            ...velRef.current,
+            dYaw: Math.max(-240, Math.min(240, -ld.dx * 9)),
+            dPitch: Math.max(-160, Math.min(160, ld.dy * 7.5)),
+          };
+          startDamping();
+        }
+      }
+    }
+    lastDragRef.current = null;
     window.setTimeout(() => {
       if (pointers.current.size === 0) dragRef.current.moved = false;
     }, 0);
   };
   const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     const sr = stageRef.current?.getBoundingClientRect();
-    if (!sr || busy) return;
-    zoomAt(e.clientX - sr.left, e.clientY - sr.top, e.deltaY < 0 ? 1.18 : 1 / 1.18);
+    if (!sr || phase === "leave" || !opaque) return;
+    if (flying && phase === "on") {
+      flightRef.current = null;
+      setFlying(false);
+    }
+    const sx = e.clientX - sr.left;
+    const sy = e.clientY - sr.top;
+    const raw = e.deltaMode === 1 ? e.deltaY * 24 : e.deltaMode === 2 ? e.deltaY * 240 : e.deltaY;
+    const step = Math.max(-180, Math.min(180, raw));
+    if (reduced) {
+      zoomAt(sx, sy, Math.exp(-step * 0.0018));
+      return;
+    }
+    wheelPtRef.current = { x: sx, y: sy };
+    velRef.current = {
+      ...velRef.current,
+      dLogDist: Math.max(-9, Math.min(9, velRef.current.dLogDist + step * 0.022)),
+    };
+    startDamping();
   };
   const zoomCentre = (f: number) => {
     if (busy) return;
     zoomAt(viewRef.current.cx, viewRef.current.cy, f);
   };
 
-  /* ---------------------------------------------------------------- clic, doppio clic e hit test (v32b) */
-  // Zone sensibili in coordinate di schermo: pianeti prima delle missioni, etichette cliccabili (src/earth/solar-hit.ts).
+  /* ---------------------------------------------------------------- clic, doppio clic e hit test (v33) */
+  // Zone sensibili in coordinate di schermo: Sole, pianeti e lune 3D prima delle missioni, etichette cliccabili.
+  const moonsScreenRef = useRef<MoonScreen[]>([]);
   const hitBodies: HitBody[] = [];
+  if (sunFront) hitBodies.push({ key: "sun", kind: "sun", x: sun.x, y: sun.y, r: Math.min(sunR, 4000) });
   for (const p of PLANETS) {
     const q = planetPos.get(p.id)!;
     if (q.front) hitBodies.push({ key: p.id, kind: "planet", x: q.x, y: q.y, r: Math.min(q.r, 4000) });
+  }
+  const glMoons = new Map(moonsScreenRef.current.map((m) => [m.id, m]));
+  for (const m of MOONS) {
+    const gm = glMoons.get(m.id);
+    if (gm && gm.show && gm.rPx >= 1) {
+      hitBodies.push({ key: m.id, kind: "moon", x: gm.x, y: gm.y, r: Math.max(4, Math.min(gm.rPx, 4000)) });
+      continue;
+    }
+    const pq = planetPos.get(m.parent);
+    if (!pq || !pq.front) continue;
+    const off = moonOffset(m, date.getTime(), dist);
+    const mx = pq.X + off[0], my = off[1], mz = pq.Z + off[2];
+    if (depthOf(mx, my, mz) <= D * 0.02) continue;
+    const mp = project3(mx, my, mz, view);
+    const mrPx = pxRadius(mx, my, mz, bodyRadiusF(m.radiusKm, dist));
+    const sep = Math.hypot(mp.x - pq.x, mp.y - pq.y);
+    if (mrPx >= 1.2 || (m.id === "luna" && sep >= pq.r + 8)) {
+      hitBodies.push({ key: m.id, kind: "moon", x: mp.x, y: mp.y, r: Math.max(4, Math.min(mrPx, 4000)) });
+    }
   }
   for (const row of probeRows) hitBodies.push({ key: row.probe.id, kind: "probe", x: row.x, y: row.y, r: 5 });
   if (layers.earthCluster) hitBodies.push({ key: "cluster", kind: "cluster", x: clusterXY.x, y: clusterXY.y, r: 5 });
@@ -797,34 +958,39 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   for (const [id, b] of placed) {
     let kind: HitKind | null = null;
     let key = "";
-    if (id.startsWith("p-")) [kind, key] = ["planet", id.slice(2)];
+    if (id === "sun") [kind, key] = ["sun", "sun"];
+    else if (id.startsWith("p-")) [kind, key] = ["planet", id.slice(2)];
     else if (id === "m-cluster") [kind, key] = ["cluster", "cluster"];
     else if (id.startsWith("m-far-")) [kind, key] = ["far", id.slice(6)];
     else if (id.startsWith("m-")) [kind, key] = ["probe", id.slice(2)];
     if (kind) hitLabels.push({ key, kind, x: b.x, y: b.y, w: b.w, h: b.h });
   }
   const targetOf = (kind: HitKind, key: string): Sel =>
-    kind === "planet"
-      ? { kind: "planet", id: key as PlanetId }
-      : kind === "probe"
-        ? { kind: "probe", id: key as Probe["id"] }
-        : kind === "cluster"
-          ? { kind: "cluster" }
-          : { kind: "far", norad: Number(key) };
+    kind === "sun"
+      ? { kind: "sun" }
+      : kind === "planet"
+        ? { kind: "planet", id: key as PlanetId }
+        : kind === "moon"
+          ? { kind: "moon", id: key as MoonId }
+          : kind === "probe"
+            ? { kind: "probe", id: key as Probe["id"] }
+            : kind === "cluster"
+              ? { kind: "cluster" }
+              : { kind: "far", norad: Number(key) };
   const coarse = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
   const hitOpts = { minPlanetR: coarse || compact ? 18 : 14, probeR: coarse ? 12 : 10 };
   const sameSel = (a: Sel | null, b: Sel | null) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
 
   // Il volo dopo un clic singolo parte alla fine della finestra del doppio clic: fra i due clic la scena è ferma.
   const flyTimer = useRef(0);
-  const pendingFly = useRef<PlanetId | null>(null);
+  const pendingFly = useRef<FocusTarget | null>(null);
   const flyToRef = useRef(flyTo);
   flyToRef.current = flyTo;
   const cancelFly = () => {
     window.clearTimeout(flyTimer.current);
     pendingFly.current = null;
   };
-  const scheduleFly = (id: PlanetId, ms: number) => {
+  const scheduleFly = (id: FocusTarget, ms: number) => {
     cancelFly();
     pendingFly.current = id;
     flyTimer.current = window.setTimeout(() => {
@@ -835,10 +1001,11 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   useEffect(() => () => window.clearTimeout(flyTimer.current), []);
   const lastClick = useRef<{ t: number; x: number; y: number; target: Sel | null } | null>(null);
 
-  /** Sceglie un oggetto (scheda) e, se è un pianeta, ci vola dopo «delay» ms. */
+  /** Sceglie un oggetto (scheda) e, se è un pianeta o il Sole, ci vola dopo «delay» ms. */
   const choose = (s: Sel, delay: number) => {
     setSel(s);
     if (s.kind === "planet" && (focus !== s.id || flying)) scheduleFly(s.id, delay);
+    else if (s.kind === "sun" && (focus !== "sun" || flying)) scheduleFly("sun", delay);
   };
   /**
    * Un solo gestore per clic e tocchi: il bersaglio si calcola dalle coordinate (pickTarget). Un evento sintetico
@@ -857,8 +1024,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       target = h ? targetOf(h.kind, h.key) : null;
     } else {
       const own = (e.target as Element).closest?.("[data-hit]")?.getAttribute("data-hit") ?? "";
-      const m = /^(planet|probe|far)-(.+)$/.exec(own);
-      target = own === "cluster" ? { kind: "cluster" } : m ? targetOf(m[1] as HitKind, m[2]) : null;
+      const m = /^(planet|moon|probe|far)-(.+)$/.exec(own);
+      target = own === "sun" ? { kind: "sun" } : own === "cluster" ? { kind: "cluster" } : m ? targetOf(m[1] as HitKind, m[2]) : null;
     }
     const now = performance.now();
     const prev = lastClick.current;
@@ -869,13 +1036,16 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       let t = prev.target ?? target;
       if (!t) {
         const n = nearestHit(x, y, hitBodies);
-        if (n) t = { kind: "planet", id: n as PlanetId };
+        if (n) t = n === "sun" ? { kind: "sun" } : { kind: "planet", id: n as PlanetId };
       }
       if (!t) return;
       setSel(t);
       if (t.kind === "planet") {
         cancelFly();
         if (focus !== t.id || flying) flyTo(t.id);
+      } else if (t.kind === "sun") {
+        cancelFly();
+        if (focus !== "sun" || flying) flyTo("sun");
       }
       return;
     }
@@ -885,7 +1055,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       setSel(null);
       return;
     }
-    if (sameSel(sel, target) && (target.kind !== "planet" || (focus === target.id && !flying))) {
+    const focusMatch = (target.kind === "planet" && focus === target.id && !flying) || (target.kind === "sun" && focus === "sun" && !flying);
+    if (sameSel(sel, target) && ((target.kind !== "planet" && target.kind !== "sun") || focusMatch)) {
       cancelFly();
       setSel(null);
       return;
@@ -920,15 +1091,16 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       window.removeEventListener("keydown", esc);
     };
   }, [listOpen]);
-  const pickFromList = (id: PlanetId) => {
+  const pickFromList = (id: FocusTarget) => {
     setListOpen(false);
     lastClick.current = null;
-    choose({ kind: "planet", id }, 30);
+    choose(id === "sun" ? { kind: "sun" } : { kind: "planet", id }, 30);
   };
 
   // Inquadra: vola sull'oggetto scelto.
   const frame = (target: Sel | null = sel) => {
     if (!target) return;
+    if (target.kind === "sun") return flyTo("sun");
     if (target.kind === "planet") return flyTo(target.id);
     if (target.kind === "moon") return flyTo(MOON_BY_ID[target.id].parent);
     let f = 0;
@@ -964,6 +1136,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const moonObs = useRef<LabelBox[]>([]);
   flyingRef.current = flying || phase === "leave" || !opaque;
   const onMoons = useCallback((list: MoonScreen[]) => {
+    moonsScreenRef.current = list;
     const layer = moonLayer.current;
     if (!layer) return;
     const taken: { x: number; y: number; w: number }[] = [];
@@ -1065,8 +1238,12 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     axis = { x1: selXY.x - vx * L, y1: selXY.y - vy * L, x2: selXY.x + vx * L, y2: selXY.y + vy * L };
   }
   // Didascalia: da sinistra fino ai pulsanti di zoom; se lo spazio è troppo stretto (Pannello aperto) si nasconde.
-  const capLeft = Math.max(16, anchor.x0 + 16);
-  const capRoom = Math.round(anchor.x1 - 8 - zoomW - 12 - capLeft);
+  const safeX0 = Math.max(4, Math.min(Math.max(4, size.w - 44), anchor.x0));
+  const safeX1 = Math.max(safeX0 + 40, Math.min(size.w - 4, anchor.x1));
+  const safeY0 = Math.max(4, Math.min(Math.max(4, size.h - 44), anchor.y0));
+  const safeY1 = Math.max(safeY0 + 40, Math.min(size.h - 4, anchor.y1));
+  const capLeft = Math.max(12, safeX0 + 12);
+  const capRoom = Math.round(safeX1 - 8 - zoomW - 12 - capLeft);
   const caption = dist === "log" ? "Distanze non in scala · dimensioni in scala" : "Scala reale · distanze e dimensioni vere";
   const low = size.h > 0 && size.h <= 500;
 
@@ -1141,6 +1318,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onWheel={onWheel}
+        onContextMenu={(e) => e.preventDefault()}
         onClick={onSceneClick}
       >
         <defs>
@@ -1161,8 +1339,13 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
             d={orbitD(paths[i])}
           />
         ))}
-        {sun.z > 0 ? <circle className="et-sol-glow" cx={sun.x} cy={sun.y} r={Math.min(sunR * 3.2, 4000)} fill="url(#et-sol-glow)" /> : null}
-        {sun.z > 0 ? <circle className="et-sol-body" cx={sun.x} cy={sun.y} r={Math.min(sunR, 4000)} fill="#ffc857" /> : null}
+        {sunFront ? <circle className="et-sol-glow" cx={sun.x} cy={sun.y} r={Math.min(sunR * 3.2, 4000)} fill="url(#et-sol-glow)" /> : null}
+        {sunFront ? (
+          <g data-sun="true" data-rpx={sunPx.toFixed(2)}>
+            <circle className="et-sol-body" cx={sun.x} cy={sun.y} r={Math.min(sunR, 4000)} fill="#ffc857" />
+            {selSun && sunR < 140 && sunR < 32 ? <circle cx={sun.x} cy={sun.y} r={sunR + 5} className="et-sol-selring" /> : null}
+          </g>
+        ) : null}
 
         {PLANETS.map((p) => {
           const xy = planetPos.get(p.id)!;
@@ -1209,11 +1392,15 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         )}
         {placed.get("sun") ? (
           <text
-            className="et-sol-plabel"
+            className={"et-sol-plabel" + (selSun ? " is-sel" : "")}
             x={placed.get("sun")!.x + 2}
             y={placed.get("sun")!.y + placed.get("sun")!.h - 4}
             fontSize={fs}
             data-label="sun"
+            data-x={placed.get("sun")!.x}
+            data-y={placed.get("sun")!.y}
+            data-w={placed.get("sun")!.w}
+            data-h={placed.get("sun")!.h}
           >
             Sole
           </text>
@@ -1250,6 +1437,19 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
           : null}
 
         {/* Zone sensibili per tastiera e lettori di schermo: il clic lo risolve onSceneClick (pickTarget). */}
+        {sunFront ? (
+          <g
+            className="et-sol-hit"
+            role="button"
+            tabIndex={0}
+            aria-label="Sole, stella"
+            aria-pressed={selSun}
+            data-hit="sun"
+            onKeyDown={keySelect({ kind: "sun" })}
+          >
+            <circle cx={sun.x} cy={sun.y} r={Math.min(Math.max(sunR + 8, 18), 2000)} />
+          </g>
+        ) : null}
         {PLANETS.map((p) => {
           const xy = planetPos.get(p.id)!;
           if (!xy.front) return null;
@@ -1331,7 +1531,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         <div
           className="et-sol-col"
           ref={colRef}
-          style={{ left: anchor.x0 + 8, top: anchor.y0 + 4, maxHeight: Math.max(80, anchor.y1 - anchor.y0 - 8) }}
+          style={{ left: Math.max(8, safeX0 + 8), top: Math.max(8, safeY0 + 4), maxHeight: Math.max(80, safeY1 - safeY0 - 8) }}
           data-testid="sol-controls"
         >
           {iconBtns}
@@ -1341,18 +1541,18 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         <>
           <div
             className="et-sol-caption is-compact"
-            style={{ left: capLeft, top: anchor.y1 - strip + 4, height: strip - 8, maxWidth: capRoom, display: capRoom < 80 ? "none" : undefined }}
+            style={{ left: capLeft, top: Math.max(8, safeY1 - strip + 4), height: Math.max(20, strip - 8), maxWidth: capRoom, display: capRoom < 80 ? "none" : undefined }}
             data-testid="sol-caption"
           >
             {caption}
           </div>
-          <div className="et-sol-zoom is-icons" style={{ right: Math.max(0, size.w - anchor.x1) + 8, top: anchor.y1 - strip + 4 }} data-testid="sol-controls">
+          <div className="et-sol-zoom is-icons" style={{ right: Math.max(8, Math.min(Math.max(8, size.w - 40), size.w - safeX1 + 8)), top: Math.max(8, safeY1 - strip + 4) }} data-testid="sol-controls">
             {iconBtns}
           </div>
         </>
       ) : (
         <>
-          <div className="et-sol-nav" style={{ top: anchor.y0 + 8, right: Math.max(8, size.w - anchor.x1 + 8) }} data-testid="sol-controls">
+          <div className="et-sol-nav" style={{ top: Math.max(8, safeY0 + 8), right: Math.max(8, size.w - safeX1 + 8) }} data-testid="sol-controls">
             <button type="button" className="et-text-btn" onClick={() => !busy && flyWhole()} disabled={busy} data-testid="sol-whole">
               <Scan aria-hidden="true" /> Vista d'insieme
             </button>
@@ -1371,12 +1571,12 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
           </div>
           <div
             className="et-sol-caption"
-            style={{ left: capLeft, top: anchor.y1 - strip + 8, height: strip - 12, maxWidth: capRoom, display: capRoom < 110 ? "none" : undefined }}
+            style={{ left: capLeft, top: Math.max(8, safeY1 - strip + 8), height: Math.max(20, strip - 12), maxWidth: capRoom, display: capRoom < 110 ? "none" : undefined }}
             data-testid="sol-caption"
           >
             {caption}
           </div>
-          <div className="et-sol-zoom" style={{ right: Math.max(0, size.w - anchor.x1) + 8, top: anchor.y1 - strip + 4 }}>
+          <div className="et-sol-zoom" style={{ right: Math.max(8, size.w - safeX1 + 8), top: Math.max(8, safeY1 - strip + 4) }}>
             <button
               type="button"
               className={dist === "real" ? "et-sol-zbtn et-sol-real is-on" : "et-sol-zbtn et-sol-real"}
@@ -1420,12 +1620,22 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
           data-testid="sol-list"
           style={
             low
-              ? { left: anchor.x0 + 8 + (colRef.current?.offsetWidth ?? 80) + 8, top: anchor.y0 + 4 }
+              ? { left: Math.max(8, safeX0 + 8 + (colRef.current?.offsetWidth ?? 80) + 8), top: Math.max(8, safeY0 + 4), maxHeight: Math.max(140, size.h - 16) }
               : compact
-                ? { right: Math.max(8, size.w - anchor.x1 + 8), bottom: Math.max(8, size.h - (anchor.y1 - strip) + 4) }
-                : { right: Math.max(8, size.w - anchor.x1 + 8), top: anchor.y0 + 8 + 44 }
+                ? { right: Math.max(8, size.w - safeX1 + 8), bottom: Math.max(8, size.h - (safeY1 - strip) + 4), maxHeight: Math.max(160, size.h - 24) }
+                : { right: Math.max(8, size.w - safeX1 + 8), top: Math.max(8, safeY0 + 8 + 44), maxHeight: Math.max(160, size.h - 24) }
           }
         >
+          <button
+            type="button"
+            role="menuitem"
+            className={"is-sun" + (selSun ? " is-sel" : "")}
+            onClick={() => pickFromList("sun")}
+            data-testid="sol-pick-sun"
+          >
+            <i className="et-sol-dot" style={{ background: SUN_INFO.color }} />
+            {SUN_INFO.name}
+          </button>
           {PLANETS.map((p) => (
             <button
               key={p.id}
@@ -1442,6 +1652,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         </div>
       ) : null}
 
+      {selSun ? <SunCard date={date} curOpen={curOpen} onCur={setCurOpen} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
       {selPlanet ? <PlanetCard planet={selPlanet} date={date} curOpen={curOpen} onCur={setCurOpen} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
       {moonSel ? <MoonCard moon={moonSel} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
       {probeSel ? <ProbeCard row={probeSel} date={date} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
@@ -1469,6 +1680,81 @@ function CardHead({ title, sub, color, onClose }: { title: string; sub: string; 
         <X />
       </button>
     </header>
+  );
+}
+
+function SunCard({ date, curOpen, onCur, onClose, onFrame }: { date: Date; curOpen: boolean; onCur: (open: boolean) => void; onClose: () => void; onFrame: () => void }) {
+  const distMkm = earthDistanceMkm(Body.Sun, date);
+  const distAu = (distMkm * 1e6) / AU_KM;
+  const rRatio = Math.round(SUN_INFO.radiusKm / BODIES.terra.radiusKm);
+  return (
+    <article className="et-card et-sol-card" aria-label={"Scheda " + SUN_INFO.name} data-testid="sol-card">
+      <CardHead title={SUN_INFO.name} sub={SUN_INFO.type + " · " + fmtAu(distAu)} color={SUN_INFO.color} onClose={onClose} />
+      <div className="et-stats">
+        <div>
+          <b>{fmtMkm(distMkm)}</b>
+          <p>
+            Dalla Terra
+            <small>{dateIt(date)} · media ~150 mln km</small>
+          </p>
+        </div>
+        <div>
+          <b>~{nfIt.format(SUN_INFO.tempPhotosphereC)} °C</b>
+          <p>
+            Fotosfera
+            <small>{nfIt.format(SUN_INFO.tempPhotosphereK)} K · nucleo ~{SUN_INFO.tempCoreMkmC} mln °C</small>
+          </p>
+        </div>
+        <div>
+          <b>~{comma(SUN_INFO.rotationEqDays, 1)} g</b>
+          <p>
+            Rotazione
+            <small>equatore · ~{comma(SUN_INFO.rotationPoleDays, 1)} g ai poli</small>
+          </p>
+        </div>
+      </div>
+      <dl className="et-facts">
+        <div>
+          <dt>Raggio equatoriale</dt>
+          <dd>{nfIt.format(SUN_INFO.radiusKm)} km · {rRatio} × Terra</dd>
+        </div>
+        <div>
+          <dt>Tipo</dt>
+          <dd>{SUN_INFO.type}</dd>
+        </div>
+        <div>
+          <dt>Massa</dt>
+          <dd>{SUN_INFO.massPercent} del Sistema solare</dd>
+        </div>
+        <div>
+          <dt>Età</dt>
+          <dd>~{comma(SUN_INFO.ageGyr, 1)} miliardi di anni</dd>
+        </div>
+      </dl>
+      <details className="et-sol-cur" open={curOpen} onToggle={(e) => onCur((e.currentTarget as HTMLDetailsElement).open)}>
+        <summary data-testid="sol-cur">
+          <h3>Curiosità</h3>
+          <ChevronDown aria-hidden="true" />
+        </summary>
+        <ul>
+          {SUN_INFO.facts.map((f) => (
+            <li key={f}>{f}</li>
+          ))}
+        </ul>
+      </details>
+      <div className="et-card-actions">
+        <button type="button" className="et-text-btn is-on" onClick={onFrame}>
+          Inquadra
+        </button>
+        <span className="et-sol-src" data-testid="sol-src">
+          Fonte: NASA NSSDC · Texture:{" "}
+          <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">
+            Solar System Scope
+          </a>{" "}
+          (CC BY 4.0)
+        </span>
+      </div>
+    </article>
   );
 }
 

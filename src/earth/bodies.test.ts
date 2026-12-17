@@ -17,6 +17,7 @@ import {
 } from "./bodies.ts";
 import { PLANETS, PLANET_BY_ID, project3, cameraBasis, scaleRadius, type SolarView } from "./solar.ts";
 import { camFromGlobe, distForExtent, ease, flightAt, globeToWorld, makeFlight, type Cam } from "./solar-cam.ts";
+import { stepDamping, ZERO_VEL } from "./solar-cam.ts";
 
 const near = (a: number, b: number, tol: number, msg = "") => assert.ok(Math.abs(a - b) <= tol, msg + " " + a + " ≉ " + b);
 
@@ -213,4 +214,25 @@ test("roll della camera: il nord del globo resta in alto; la Terra ha la grandez
   // il punto al centro della vista del globo è il punto della Terra verso la camera
   const dirW = toW([g.px, g.py, g.pz]);
   near(dirW[0] * b.back[0] + dirW[1] * b.back[1] + dirW[2] * b.back[2], 1, 1e-9);
+});
+
+test("v33 · stepDamping: smorzamento esponenziale, clamp limiti e arresto pulito", () => {
+  let cam = { tx: 0, tz: 0, dist: 2, yaw: 10, pitch: 85, roll: 0, whole: 0, stage: 0 };
+  let vel = { dYaw: 120, dPitch: 80, dLogDist: -3, dTx: 0.5, dTz: -0.5 };
+  const lim = { dMin: 0.5, dMax: 15, pitchMin: 8, pitchMax: 90, lambda: 10 };
+  let steps = 0;
+  let active = true;
+  while (active && steps < 200) {
+    const r = stepDamping(cam, vel, 0.016, lim);
+    cam = r.cam;
+    vel = r.vel;
+    active = r.active;
+    steps += 1;
+    assert.ok(cam.pitch >= lim.pitchMin && cam.pitch <= lim.pitchMax);
+    assert.ok(cam.dist >= lim.dMin && cam.dist <= lim.dMax);
+  }
+  assert.equal(active, false);
+  assert.deepEqual(vel, ZERO_VEL);
+  assert.ok(cam.yaw > 15);
+  assert.ok(cam.dist < 2);
 });

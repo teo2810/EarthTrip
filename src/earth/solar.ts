@@ -347,6 +347,44 @@ export const PLANETS: Planet[] = [
 
 export const PLANET_BY_ID: Record<PlanetId, Planet> = Object.fromEntries(PLANETS.map((p) => [p.id, p])) as Record<PlanetId, Planet>;
 
+export type SunInfo = {
+  name: string;
+  type: string;
+  color: string;
+  radiusKm: number;
+  meanDistanceMkm: number;
+  rotationEqDays: number;
+  rotationPoleDays: number;
+  tempPhotosphereK: number;
+  tempPhotosphereC: number;
+  tempCoreMkmC: number;
+  massPercent: string;
+  ageGyr: number;
+  facts: string[];
+};
+
+/** Dati del Sole (NASA NSSDC Sun Fact Sheet). */
+export const SUN_INFO: SunInfo = {
+  name: "Sole",
+  type: "Stella nana gialla (G2V)",
+  color: "#f6c453",
+  radiusKm: 696_340,
+  meanDistanceMkm: 149.6,
+  rotationEqDays: 25.05,
+  rotationPoleDays: 34.4,
+  tempPhotosphereK: 5778,
+  tempPhotosphereC: 5505,
+  tempCoreMkmC: 15,
+  massPercent: "99,86%",
+  ageGyr: 4.6,
+  facts: [
+    "Contiene il 99,86% di tutta la massa del Sistema solare ed è formato soprattutto da idrogeno ed elio.",
+    "La luce solare impiega circa 8 minuti e 20 secondi per raggiungere la Terra.",
+    "Ruota più velocemente all'equatore che ai poli perché è una sfera di plasma, non un corpo rigido.",
+  ],
+};
+
+
 export type HelioState = { x: number; y: number; z: number; lonDeg: number; rAu: number };
 
 const EQJ_TO_ECL = Rotation_EQJ_ECL();

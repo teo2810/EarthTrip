@@ -121,3 +121,74 @@ export function camFromGlobe(g: GlobeCam, toWorld: (v: V3) => V3, earth: { X: nu
   const fg = g.height / 2 / Math.tan((g.fovDeg / 2) * DEG);
   return { tx: earth.X, tz: earth.Z, dist: g.dist * earthRF * (focalPx / fg), yaw, pitch, roll, whole: 0, stage: 1 };
 }
+
+/* ---------------------------------------------------------------- v33 · inerzia e smorzamento camera */
+
+export type CamVel = {
+  /** Velocità di rotazione yaw (gradi/s). */
+  dYaw: number;
+  /** Velocità di inclinazione pitch (gradi/s). */
+  dPitch: number;
+  /** Velocità di zoom logaritmico d(ln dist)/dt (1/s). */
+  dLogDist: number;
+  /** Velocità di spostamento tx, tz (unità f/s). */
+  dTx: number;
+  dTz: number;
+};
+
+export const ZERO_VEL: CamVel = { dYaw: 0, dPitch: 0, dLogDist: 0, dTx: 0, dTz: 0 };
+
+export type DampLimits = {
+  dMin: number;
+  dMax: number;
+  pitchMin: number;
+  pitchMax: number;
+  /** Costante di decadimento esponenziale (1/s). Default 10 (~0,25 s). */
+  lambda?: number;
+};
+
+/**
+ * Avanza la camera con smorzamento esponenziale indipendente dal frame rate.
+ * Restituisce active = false quando tutte le velocità sono sotto soglia.
+ */
+export function stepDamping(
+  cam: Cam,
+  vel: CamVel,
+  dtSec: number,
+  limits: DampLimits,
+): { cam: Cam; vel: CamVel; active: boolean } {
+  const dt = Math.min(0.05, Math.max(0, dtSec));
+  if (dt <= 0) return { cam, vel, active: false };
+  const lambda = limits.lambda ?? 10;
+  const decay = Math.exp(-lambda * dt);
+  // Integrale esatto di v0 * e^(-lambda t) su [0, dt]: v0 * (1 - decay) / lambda
+  const k = (1 - decay) / lambda;
+
+  const nextYaw = cam.yaw + vel.dYaw * k;
+  const rawPitch = cam.pitch + vel.dPitch * k;
+  const nextPitch = Math.min(limits.pitchMax, Math.max(limits.pitchMin, rawPitch));
+  const rawDist = cam.dist * Math.exp(vel.dLogDist * k);
+  const nextDist = Math.min(limits.dMax, Math.max(limits.dMin, rawDist));
+  const nextTx = cam.tx + vel.dTx * k;
+  const nextTz = cam.tz + vel.dTz * k;
+
+  const nextVel: CamVel = {
+    dYaw: Math.abs(vel.dYaw * decay) < 0.08 ? 0 : vel.dYaw * decay,
+    dPitch: rawPitch !== nextPitch || Math.abs(vel.dPitch * decay) < 0.08 ? 0 : vel.dPitch * decay,
+    dLogDist: rawDist !== nextDist || Math.abs(vel.dLogDist * decay) < 0.004 ? 0 : vel.dLogDist * decay,
+    dTx: Math.abs(vel.dTx * decay) < 1e-5 ? 0 : vel.dTx * decay,
+    dTz: Math.abs(vel.dTz * decay) < 1e-5 ? 0 : vel.dTz * decay,
+  };
+  const active =
+    nextVel.dYaw !== 0 ||
+    nextVel.dPitch !== 0 ||
+    nextVel.dLogDist !== 0 ||
+    nextVel.dTx !== 0 ||
+    nextVel.dTz !== 0;
+
+  return {
+    cam: { ...cam, yaw: nextYaw, pitch: nextPitch, dist: nextDist, tx: nextTx, tz: nextTz },
+    vel: active ? nextVel : ZERO_VEL,
+    active,
+  };
+}
