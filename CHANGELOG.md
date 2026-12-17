@@ -6,7 +6,8 @@
 - **Sole selezionabile + sfera 3D Luna cliccabile**: il Sole si seleziona da sfera 3D, etichetta e cima dell'elenco **Pianeti**, con scheda NASA completa (distanza live ~150 mln km / ~1 UA, fotosfera, rotazione, raggio equatoriale 696.340 km, curiosità, «Inquadra», crediti CC BY 4.0) e zoom 3D senza clipping. Anche la sfera 3D della Luna apre direttamente la scheda Luna.
 - **Navigazione 3D migliorata** (`stepDamping` in `src/earth/solar-cam.ts`): orbita con inerzia, pan con tasto destro (senza menu contestuale) o Maiusc+trascina, zoom a rotellina morbido con smorzamento, su mobile 1 dito orbita e 2 dita pizzico + pan insieme; rispetta `prefers-reduced-motion`.
 - **Fix QA residui v32b**: N1 (360x640 e 375x667 con Astro + scheda: pianeta centrato e comandi dentro schermo), N2 (320x568 scena ampia e pianeti distribuiti), N3 (priorità etichette sui margini invisibili), N4 (voci elenco Pianeti 36–44 px al tocco, z-index sopra Astro), N5 (844x390 etichetta e scheda Nettuno senza tagli).
-- Test: unit 141/141 (`arcade-lb.test.ts` + nuovi test Sole/Luna/N3/damping), e2e `v33.mjs` 42/42 con 0 errori console. Service worker `earthtrip-v33` (texture solo all'uso).
+  - **v33b (QA giro 1)**: pizzico 2 dita su mobile atomico (`applyZoomAt` + `applyPanBy` sullo stesso stato camera), Luna centrata nella fascia visibile al tocco su 390x844 (hit-test live sincronizzato con `SolarGL`) e rimosso «1,00 × la Luna», 320x568 con Astro + scheda senza comandi coperti, Tabellone e × da 44 px con ripristino focus su chiusura, avviso `localStorage` bloccato e «NESSUN RECORD ANCORA» su una riga, limite zoom massimo con rotellina.
+- Test: unit 143/143 (`arcade-lb.test.ts` + nuovi test Sole/Luna/N3/damping/pinch), e2e `v33.mjs` 42/42 + `v33b.mjs` 28/28 con 0 errori console. Service worker `earthtrip-v33` (texture solo all'uso).
 
 ## v32b · 2026-12-15 (QA giro 1)
 

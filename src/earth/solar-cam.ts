@@ -192,3 +192,51 @@ export function stepDamping(
     active,
   };
 }
+
+/* ---------------------------------------------------------------- v33b · zoom + pan atomici (pizzico mobile) */
+
+export function applyZoomAt(
+  cam: Cam,
+  center: { cx: number; cy: number },
+  focal: number,
+  sx: number,
+  sy: number,
+  factor: number,
+  dMin: number,
+  dMax: number,
+  lockedFocus: boolean,
+): Cam {
+  const d2 = Math.min(dMax, Math.max(dMin, cam.dist / factor));
+  const r = cam.dist / d2;
+  if (lockedFocus) return { ...cam, dist: d2 };
+  const { right, up, back } = cameraBasis(cam.yaw, cam.pitch, cam.roll);
+  const C = [cam.tx + cam.dist * back[0], cam.dist * back[1], cam.tz + cam.dist * back[2]];
+  const ux = (sx - center.cx) / focal;
+  const uy = -(sy - center.cy) / focal;
+  const dir = [
+    -back[0] + right[0] * ux + up[0] * uy,
+    -back[1] + right[1] * ux + up[1] * uy,
+    -back[2] + right[2] * ux + up[2] * uy,
+  ];
+  let px = cam.tx;
+  let pz = cam.tz;
+  if (dir[1] < -1e-6) {
+    const t = -C[1] / dir[1];
+    px = C[0] + dir[0] * t;
+    pz = C[2] + dir[2] * t;
+  }
+  return { ...cam, dist: d2, tx: px + (cam.tx - px) / r, tz: pz + (cam.tz - pz) / r, stage: 0 };
+}
+
+export function applyPanBy(cam: Cam, focal: number, dx: number, dy: number): Cam {
+  const { right, up } = cameraBasis(cam.yaw, cam.pitch, cam.roll);
+  const fwd = [up[0], 0, up[2]];
+  const fl = Math.hypot(fwd[0], fwd[2]) || 1;
+  const s = cam.dist / focal;
+  const kk = 1 / Math.max(0.2, Math.sin((Math.max(8, cam.pitch) * Math.PI) / 180));
+  return {
+    ...cam,
+    tx: cam.tx - (right[0] * dx - (fwd[0] / fl) * dy * kk) * s,
+    tz: cam.tz - (right[2] * dx - (fwd[2] / fl) * dy * kk) * s,
+  };
+}

@@ -52,7 +52,7 @@ import {
   type SolarView as View,
 } from "@/earth/solar";
 import { BODIES, ECLIPTIC_OBLIQUITY, MOONS, MOON_BY_ID, SUN, bodyRadiusF, moonOffset, poleWorld, ringOuterRatio, type Moon, type MoonId } from "@/earth/bodies";
-import { ZERO_VEL, camFromGlobe, distForExtent, flightAt, globeToWorld, makeFlight, stepDamping, type Cam, type CamVel, type Flight, type GlobeCam } from "@/earth/solar-cam";
+import { ZERO_VEL, applyPanBy, applyZoomAt, camFromGlobe, distForExtent, flightAt, globeToWorld, makeFlight, stepDamping, type Cam, type CamVel, type Flight, type GlobeCam } from "@/earth/solar-cam";
 import { DBL_MS, isDoubleClick, nearestPlanet as nearestHit, pickTarget, type HitBody, type HitKind, type HitLabel } from "@/earth/solar-hit";
 
 export type FarSat = { name: string; norad: number; apogeeKm: number };
@@ -170,20 +170,20 @@ function measureFree(stage: HTMLElement, obstacles: string[] = BASE_OBS, extra: 
     }
   if (best) return best;
   // Fallback per schermi molto stretti o bassi (es. 320x568 o 360x640 con Astro + scheda):
-  // fascia orizzontale piena fra gli ostacoli in alto e quelli in basso, sempre centrata e mai larga 0.
-  let topY = 8;
-  let botY = Math.max(80, sr.height - 8);
+  // fascia orizzontale piena strettamente fra gli ostacoli in alto (Astro/header) e quelli in basso (scheda/dock).
+  let topY = 4;
+  let botY = Math.max(80, sr.height - 4);
   for (const o of obs) {
     const cy = (o.y0 + o.y1) / 2;
-    if (cy < sr.height * 0.52) topY = Math.max(topY, Math.min(o.y1, sr.height * 0.52));
-    else botY = Math.min(botY, Math.max(o.y0, sr.height * 0.48));
+    if (cy < sr.height * 0.5) topY = Math.max(topY, o.y1 - pad + 2);
+    else botY = Math.min(botY, o.y0 + pad - 2);
   }
-  if (botY - topY < 76) {
-    const mid = Math.max(46, Math.min(sr.height - 46, (topY + botY) / 2));
-    topY = Math.max(4, mid - 44);
-    botY = Math.min(sr.height - 4, mid + 44);
+  if (botY - topY < 48) {
+    const mid = Math.max(40, Math.min(sr.height - 40, (topY + botY) / 2));
+    topY = Math.max(4, mid - 28);
+    botY = Math.min(sr.height - 4, mid + 28);
   }
-  return { x0: 4, y0: topY, x1: Math.max(44, sr.width - 4), y1: Math.max(topY + 60, botY) };
+  return { x0: 4, y0: topY, x1: Math.max(44, sr.width - 4), y1: Math.max(topY + 48, botY) };
 }
 
 
@@ -504,6 +504,20 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     return { tx: w.X, tz: w.Z, dist: d, yaw: yawT, pitch: pitchT, roll: 0, whole: 0, stage: 0 };
   };
   const flyTo = (id: FocusTarget) => fly(camFor(id), T_FLY, id);
+  const camForMoon = (id: MoonId): Cam => {
+    const m = MOON_BY_ID[id];
+    const pw = planetWorld(m.parent, date, dist);
+    const off = moonOffset(m, date.getTime(), dist);
+    const mx = pw.X + off[0];
+    const mz = pw.Z + off[2];
+    const room = fwC > 2 && fhC > 2 ? Math.min(fwC, fhC) : Math.min(fw, fh);
+    const ext = Math.max(bodyRadiusF(m.radiusKm, dist) * 3.5, Math.hypot(off[0], off[2]) * 0.42);
+    const curD = camRef.current.dist;
+    const targetD = Math.min(curD, distForExtent(ext, focal, Math.max(90, room), 0.36));
+    const minMoonD = bodyRadiusF(m.radiusKm, dist) * 3.0;
+    return { tx: mx, tz: mz, dist: Math.max(minMoonD, targetD), yaw: camRef.current.yaw, pitch: camRef.current.pitch, roll: 0, whole: 0, stage: 0 };
+  };
+  const flyToMoon = (id: MoonId) => fly(camForMoon(id), Math.min(T_FLY, 950), null);
   const flyWhole = () => fly({ ...whole, yaw: 0 }, T_FLY, null, () => setCam(null));
 
   /* ---------------------------------------------------------------- transizione col globo */
@@ -591,46 +605,25 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
 
   /* ---------------------------------------------------------------- zoom */
   const focusR = focus ? bodyRadiusF(focus === "sun" ? SUN.radiusKm : BODIES[focus].radiusKm, dist) : 0;
-  const dMin = focus ? focusR * (focus === "sun" ? 1.45 : 1.3) : dist === "log" ? 0.004 : 0.00002;
+  const dMin = focus ? focusR * (focus === "sun" ? 2.15 : 2.1) : dist === "log" ? 0.08 : 0.0002;
   const dMax = CAM_DIST * 2.5;
-  const clampD = (d: number) => Math.min(dMax, Math.max(dMin, d));
   const dMinRef = useRef(dMin);
   dMinRef.current = dMin;
   const focusRef = useRef(focus);
   focusRef.current = focus;
+  const commitCam = (next: Cam) => {
+    camRef.current = next;
+    setCam(next);
+  };
   /** Zoom attorno a un punto dello schermo (rotella, pizzico): la camera si avvicina; il punto sotto il dito resta lì. */
   const zoomAt = (sx: number, sy: number, factor: number) => {
-    const c = camRef.current;
-    const d2 = clampD(c.dist / factor);
-    const r = c.dist / d2;
-    if (focus) {
-      setCam({ ...c, dist: d2 });
-      return;
-    }
-    // punto del piano dell'eclittica sotto il cursore
-    const v = viewRef.current;
-    const { right, up, back } = cameraBasis(c.yaw, c.pitch, c.roll);
-    const C = [c.tx + c.dist * back[0], c.dist * back[1], c.tz + c.dist * back[2]];
-    const ux = (sx - v.cx) / focal, uy = -(sy - v.cy) / focal;
-    const dir = [-back[0] + right[0] * ux + up[0] * uy, -back[1] + right[1] * ux + up[1] * uy, -back[2] + right[2] * ux + up[2] * uy];
-    let px = c.tx, pz = c.tz;
-    if (dir[1] < -1e-6) {
-      const t = -C[1] / dir[1];
-      px = C[0] + dir[0] * t;
-      pz = C[2] + dir[2] * t;
-    }
-    setCam({ ...c, dist: d2, tx: px + (c.tx - px) / r, tz: pz + (c.tz - pz) / r, stage: 0 });
+    const next = applyZoomAt(camRef.current, viewRef.current, focal, sx, sy, factor, dMinRef.current, dMax, Boolean(focusRef.current));
+    commitCam(next);
   };
   const panBy = (dx: number, dy: number) => {
-    const c = camRef.current;
-    const { right, up } = cameraBasis(c.yaw, c.pitch, c.roll);
-    // spostamento sul piano dell'eclittica: destra dello schermo e «alto» proiettato sul piano
-    const fwd = [up[0], 0, up[2]];
-    const fl = Math.hypot(fwd[0], fwd[2]) || 1;
-    const s = c.dist / focal;
-    const kk = 1 / Math.max(0.2, Math.sin((Math.max(8, c.pitch) * Math.PI) / 180));
     setFocus(null);
-    setCam({ ...c, tx: c.tx - (right[0] * dx - (fwd[0] / fl) * dy * kk) * s, tz: c.tz - (right[2] * dx - (fwd[2] / fl) * dy * kk) * s });
+    focusRef.current = null;
+    commitCam(applyPanBy(camRef.current, focal, dx, dy));
   };
   const zoomAtRef = useRef(zoomAt);
   zoomAtRef.current = zoomAt;
@@ -851,12 +844,24 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       const my = (a.y + b.y) / 2;
       if (gesture.current.d > 0 && d > 0) {
         dragRef.current.moved = true;
-        // Due dita: pizzico (zoom attorno al punto medio) e spostamento del punto medio (pan) insieme.
+        // v33b · Due dita: pizzico (zoom) + spostamento (pan) applicati in modo atomico sullo stesso stato camera.
         const factor = d / gesture.current.d;
         const mdx = mx - gesture.current.mx;
         const mdy = my - gesture.current.my;
-        if (Math.abs(factor - 1) > 0.002) zoomAt(mx - sr.left, my - sr.top, factor);
-        if (Math.hypot(mdx, mdy) > 0.5 && (!focus || Math.hypot(mdx, mdy) > 3)) panBy(mdx, mdy);
+        let next = camRef.current;
+        let locked = Boolean(focusRef.current);
+        if (Math.abs(factor - 1) > 0.002) {
+          next = applyZoomAt(next, viewRef.current, focal, mx - sr.left, my - sr.top, factor, dMinRef.current, dMax, locked);
+        }
+        if (Math.hypot(mdx, mdy) > 0.5 && (!locked || Math.hypot(mdx, mdy) > 3)) {
+          if (locked) {
+            setFocus(null);
+            focusRef.current = null;
+            locked = false;
+          }
+          next = applyPanBy(next, focal, mdx, mdy);
+        }
+        commitCam(next);
         gesture.current = { d, mx, my };
       }
     }
@@ -1006,6 +1011,10 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     setSel(s);
     if (s.kind === "planet" && (focus !== s.id || flying)) scheduleFly(s.id, delay);
     else if (s.kind === "sun" && (focus !== "sun" || flying)) scheduleFly("sun", delay);
+    else if (s.kind === "moon") {
+      cancelFly();
+      flyToMoon(s.id);
+    }
   };
   /**
    * Un solo gestore per clic e tocchi: il bersaglio si calcola dalle coordinate (pickTarget). Un evento sintetico
@@ -1020,7 +1029,18 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     const trusted = e.nativeEvent.isTrusted && (e.clientX !== 0 || e.clientY !== 0);
     let target: Sel | null = null;
     if (trusted) {
-      const h = pickTarget(x, y, hitBodies, hitLabels, hitOpts);
+      const liveBodies: HitBody[] = hitBodies.filter((b) => b.kind !== "moon");
+      const seenMoons = new Set<string>();
+      for (const gm of moonsScreenRef.current) {
+        if (gm.show && gm.rPx >= 0.8) {
+          liveBodies.push({ key: gm.id, kind: "moon", x: gm.x, y: gm.y, r: Math.max(5, Math.min(gm.rPx, 4000)) });
+          seenMoons.add(gm.id);
+        }
+      }
+      for (const b of hitBodies) {
+        if (b.kind === "moon" && !seenMoons.has(b.key)) liveBodies.push(b);
+      }
+      const h = pickTarget(x, y, liveBodies, hitLabels, hitOpts);
       target = h ? targetOf(h.kind, h.key) : null;
     } else {
       const own = (e.target as Element).closest?.("[data-hit]")?.getAttribute("data-hit") ?? "";
@@ -1518,7 +1538,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
             className={"et-sol-moon" + (sel?.kind === "moon" && sel.id === m.id ? " is-sel" : "")}
             data-moon={m.id}
             style={{ display: "none" }}
-            onClick={() => setSel({ kind: "moon", id: m.id })}
+            onClick={() => choose({ kind: "moon", id: m.id }, 0)}
           >
             {m.name}
           </button>
@@ -1966,7 +1986,7 @@ function MoonCard({ moon: m, onClose, onFrame }: { moon: Moon; onClose: () => vo
         <div>
           <b>{comma(m.radiusKm / BODIES.terra.radiusKm, 3).replace(/0+$/, "")} ×</b>
           <p>
-            Raggio della Terra<small>{comma(m.radiusKm / MOON_BY_ID.luna.radiusKm, 2)} × la Luna</small>
+            Raggio della Terra{m.id === "luna" ? null : <small>{comma(m.radiusKm / MOON_BY_ID.luna.radiusKm, 2)} × la Luna</small>}
           </p>
         </div>
       </div>

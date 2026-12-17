@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { addScore, isHighScore, loadScores, sanitizeInitials, type ScoreEntry } from "@/earth/arcade-lb";
+import { addScore, isHighScore, isStorageAvailable, loadScores, sanitizeInitials, type ScoreEntry } from "@/earth/arcade-lb";
 
 export type PendingScore = { score: number; wave: number };
 
@@ -18,13 +18,30 @@ export function ArcadeLeaderboard({
   const [name, setName] = useState("YOU");
   const [entering, setEntering] = useState(false);
   const [highlightAt, setHighlightAt] = useState<number | null>(null);
+  const [storageOk, setStorageOk] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    } else if (!open && wasOpenRef.current) {
+      const prev = prevFocusRef.current;
+      prevFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        window.setTimeout(() => prev.focus(), 0);
+      }
+    }
+    wasOpenRef.current = open;
+  }, [open]);
 
   useEffect(() => {
     if (!open) {
       setEntering(false);
       return;
     }
+    setStorageOk(isStorageAvailable());
     setScores(loadScores());
     if (pending && isHighScore(pending.score)) {
       setEntering(true);
@@ -78,6 +95,12 @@ export function ArcadeLeaderboard({
             ×
           </button>
         </header>
+
+        {!storageOk ? (
+          <p className="et-arcade-warn" role="status" data-testid="arcade-lb-warn">
+            Memoria browser bloccata: i record restano solo in questa sessione.
+          </p>
+        ) : null}
 
         {entering && pending ? (
           <div className="et-arcade-enter" data-testid="arcade-lb-enter">

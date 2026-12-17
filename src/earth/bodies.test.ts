@@ -17,7 +17,7 @@ import {
 } from "./bodies.ts";
 import { PLANETS, PLANET_BY_ID, project3, cameraBasis, scaleRadius, type SolarView } from "./solar.ts";
 import { camFromGlobe, distForExtent, ease, flightAt, globeToWorld, makeFlight, type Cam } from "./solar-cam.ts";
-import { stepDamping, ZERO_VEL } from "./solar-cam.ts";
+import { applyPanBy, applyZoomAt, stepDamping, ZERO_VEL } from "./solar-cam.ts";
 
 const near = (a: number, b: number, tol: number, msg = "") => assert.ok(Math.abs(a - b) <= tol, msg + " " + a + " ≉ " + b);
 
@@ -235,4 +235,17 @@ test("v33 · stepDamping: smorzamento esponenziale, clamp limiti e arresto pulit
   assert.deepEqual(vel, ZERO_VEL);
   assert.ok(cam.yaw > 15);
   assert.ok(cam.dist < 2);
+});
+
+test("v33b · pizzico + pan atomici (applyZoomAt + applyPanBy): dist e tx/tz cambiano insieme", () => {
+  const c0 = { tx: 0, tz: 0, dist: 6, yaw: 0, pitch: 40, roll: 0, whole: 0, stage: 0 };
+  const center = { cx: 195, cy: 422 };
+  const focal = 900;
+  let c = c0;
+  for (let i = 0; i < 10; i += 1) {
+    c = applyZoomAt(c, center, focal, 195 + i * 2, 422 - i, 1.06, 0.08, 15, false);
+    c = applyPanBy(c, focal, 3, -2);
+  }
+  assert.ok(c.dist < c0.dist * 0.65, "dist deve scendere col pizzico: " + c.dist);
+  assert.ok(Math.hypot(c.tx - c0.tx, c.tz - c0.tz) > 0.02, "pan deve spostare tx/tz");
 });

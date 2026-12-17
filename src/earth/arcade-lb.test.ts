@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addScore, isHighScore, loadScores, resetMemoryScores, sanitizeInitials, MAX_SCORES, type StorageLike } from "./arcade-lb.ts";
+import { addScore, isHighScore, isStorageAvailable, loadScores, resetMemoryScores, sanitizeInitials, MAX_SCORES, type StorageLike } from "./arcade-lb.ts";
 
 function memStorage(): StorageLike {
   const m = new Map<string, string>();
@@ -57,4 +57,10 @@ test("arcade-lb: JSON corrotto in localStorage non blocca la lettura", () => {
   const st = memStorage();
   st.setItem("earthtrip-arcade-lb", "{corrotto");
   assert.deepEqual(loadScores(st), []);
+});
+
+test("v33b · isStorageAvailable rileva localStorage funzionante vs bloccato", () => {
+  assert.equal(isStorageAvailable(memStorage()), true);
+  assert.equal(isStorageAvailable(throwingStorage()), false);
+  assert.equal(isStorageAvailable(null), false);
 });

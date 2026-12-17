@@ -101,3 +101,21 @@ export function addScore(
 export function resetMemoryScores(): void {
   memScores = [];
 }
+
+export function isStorageAvailable(storage: StorageLike | null = defaultStorage()): boolean {
+  if (!storage) return false;
+  try {
+    const k = "__et_lb_probe__";
+    const prev = storage.getItem(LB_KEY);
+    storage.setItem(k, "1");
+    if (prev !== null) storage.setItem(LB_KEY, prev);
+    try {
+      if (typeof localStorage !== "undefined" && storage === localStorage) localStorage.removeItem(k);
+    } catch {
+      // ignora errore removeItem
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}

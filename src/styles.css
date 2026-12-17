@@ -2683,7 +2683,7 @@
   }
   .et-lb-toggle,
   .et-def-cluster .et-def-toggle {
-    min-height: 2.4rem;
+    min-height: 2.75rem;
     padding: 0 0.6rem;
     font-size: 0.66rem;
   }
@@ -2695,9 +2695,44 @@
   }
   .et-lb-toggle,
   .et-def-cluster .et-def-toggle {
-    min-height: 2.25rem;
+    min-height: 2.75rem;
     padding: 0 0.65rem;
     font-size: 0.68rem;
+  }
+}
+
+/* v33b · 320x568 con Astro + scheda: spazio libero reale per pianeta e comandi sopra la scheda */
+.et-sol-zoom { z-index: 8; }
+@media (max-width: 23rem) and (max-height: 38rem) {
+  .et-def-cluster {
+    top: calc(3.5rem + env(safe-area-inset-top));
+  }
+  .et-root.is-solar .et-astrobar {
+    top: calc(6.55rem + env(safe-area-inset-top));
+    padding: 0.2rem 0.35rem;
+    gap: 0.15rem;
+  }
+  .et-root.is-solar .et-astrobar button,
+  .et-root.is-solar .et-astrobar [role="radio"] {
+    min-height: 1.55rem;
+    padding: 0 0.35rem;
+    font-size: 0.58rem;
+  }
+  .et-root.is-solar .et-card.et-sol-card {
+    max-height: min(8.6rem, 24dvh);
+    padding: 0.3rem 0.55rem 0.2rem;
+  }
+  .et-root.is-solar .et-card.et-sol-card header p {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.6rem;
+  }
+  .et-root.is-solar .et-card.et-sol-card .et-stats b {
+    font-size: 0.78rem;
+  }
+  .et-root.is-solar .et-card.et-sol-card .et-stats p {
+    font-size: 0.62rem;
   }
 }
 

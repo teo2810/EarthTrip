@@ -53,8 +53,8 @@
 
 .et-arcade-card .et-arcade-x {
   margin: 0;
-  min-width: 2.5rem;
-  min-height: 2.5rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
   padding: 0;
   display: grid;
   place-items: center;
@@ -90,12 +90,26 @@
   outline: 1px solid rgb(0 255 159 / 0.5);
 }
 
-.et-arcade-list .empty {
-  grid-column: 1 / -1;
+.et-arcade-list li.empty {
+  display: block;
   text-align: center;
-  padding: 1.2rem 0.5rem;
-  opacity: 0.7;
+  padding: 1.1rem 0.5rem;
+  opacity: 0.78;
   letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.et-arcade-warn {
+  margin: 0 0 0.7rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px dashed #ffd700;
+  border-radius: 0.2rem;
+  background: rgb(255 215 0 / 0.08);
+  color: #ffd700;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  text-align: center;
+  text-shadow: none;
 }
 
 .et-arcade-list .rank { color: #ffd700; }
