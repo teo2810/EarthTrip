@@ -2812,3 +2812,462 @@
     margin-top: 0.25rem;
   }
 }
+
+/* ==========================================================================
+   v34 · Interfaccia smartphone immersiva, Difesa mobile, Navigazione solare
+   ========================================================================== */
+
+/* A1 · Scena 3D sempre a schermo intero; dock, Astro, pannelli e schede sono overlay semitrasparenti */
+.et-root {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+}
+.et-stage,
+.et-solar {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.et-dock,
+.et-astrobar,
+.et-card,
+.et-sol-card,
+.et-sheet,
+.et-def-bar,
+.et-sol-nav .et-text-btn,
+.et-sol-zbtn,
+.et-sol-list {
+  background: rgba(10, 15, 24, 0.66);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Sostituisce visivamente header/meta con le 4 icone d'angolo sempre visibili (zero duplicazioni) */
+.et-root .et-top,
+.et-root .et-meta {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* Posizionamento pulito del cluster Difendi la Terra / Tabellone sotto la pillola orario */
+.et-root:not(.is-defense) .et-def-cluster {
+  top: 2.85rem;
+  right: 0.65rem;
+  z-index: 11;
+}
+@media (max-height: 30rem) {
+  .et-root:not(.is-defense) .et-def-cluster {
+    top: 2.45rem;
+    right: 0.5rem;
+  }
+}
+
+/* A3 · Icone d'angolo sempre visibili ed espandibili al tocco */
+.et-corners {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 13;
+}
+.et-corner {
+  position: fixed;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.et-corner-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.et-corner.is-tl { top: max(0.5rem, env(safe-area-inset-top)); left: max(0.55rem, env(safe-area-inset-left)); align-items: flex-start; }
+.et-corner.is-tr { top: max(0.5rem, env(safe-area-inset-top)); right: max(0.55rem, env(safe-area-inset-right)); align-items: flex-end; }
+.et-corner.is-bl { bottom: max(0.5rem, env(safe-area-inset-bottom)); left: max(0.55rem, env(safe-area-inset-left)); align-items: flex-start; flex-direction: column-reverse; }
+.et-corner.is-br { bottom: max(0.5rem, env(safe-area-inset-bottom)); right: max(0.55rem, env(safe-area-inset-right)); align-items: flex-end; flex-direction: column-reverse; }
+@media (min-width: 960px) {
+  .et-root:not(.is-chrome-hidden) .et-corner.is-br {
+    top: max(0.5rem, env(safe-area-inset-top));
+    bottom: auto;
+    right: 7.45rem;
+    flex-direction: column;
+  }
+}
+
+.et-corner-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  min-height: 2rem;
+  padding: 0.28rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 15, 24, 0.62);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: min(44vw, 13rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.et-corner-pill:hover,
+.et-corner-pill:focus-visible {
+  background: rgba(18, 28, 44, 0.82);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+.et-corner-pill svg {
+  width: 0.82rem;
+  height: 0.82rem;
+  flex: none;
+  color: var(--color-accent);
+}
+.et-corner-pill .et-dot {
+  width: 0.44rem;
+  height: 0.44rem;
+  border-radius: 50%;
+  background: #36d399;
+  box-shadow: 0 0 6px #36d399;
+  flex: none;
+}
+.et-corner-pill .et-dot.is-sim {
+  background: #f5b942;
+  box-shadow: 0 0 6px #f5b942;
+}
+.et-corner-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.65rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(10, 15, 24, 0.9);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--color-fg);
+  font-size: 0.74rem;
+  line-height: 1.35;
+  max-width: min(78vw, 17rem);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.et-corner-pop strong {
+  font-weight: 600;
+  font-size: 0.76rem;
+}
+.et-corner-pop span {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+}
+
+/* Su smartphone/tablet compatti, le icone inferiori (coordinate/telemetria) diventano mini-icone tonde senza sovrapporsi al dock */
+@media (max-width: 959.98px) {
+  .et-corner.is-bl .et-corner-pill,
+  .et-corner.is-br .et-corner-pill {
+    width: 2rem;
+    height: 2rem;
+    min-height: 2rem;
+    padding: 0;
+    justify-content: center;
+  }
+  .et-corner.is-bl .et-corner-pill span,
+  .et-corner.is-br .et-corner-pill span {
+    display: none;
+  }
+  .et-root:not(.is-chrome-hidden) .et-corner.is-bl,
+  .et-root:not(.is-chrome-hidden) .et-corner.is-br {
+    bottom: calc(max(0.5rem, env(safe-area-inset-bottom)) + 6.95rem);
+  }
+  .et-root.is-solar:not(.is-chrome-hidden) .et-corner.is-bl {
+    top: max(0.5rem, env(safe-area-inset-top));
+    bottom: auto;
+    left: 7.55rem;
+    flex-direction: column;
+  }
+  .et-root.is-solar:not(.is-chrome-hidden) .et-corner.is-br {
+    top: max(0.5rem, env(safe-area-inset-top));
+    bottom: auto;
+    left: 9.85rem;
+    right: auto;
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .et-imm-toggle .et-imm-lbl {
+    display: none;
+  }
+  .et-imm-toggle {
+    padding: 0.28rem 0.45rem;
+  }
+}
+@media (max-height: 30rem) {
+  .et-root:not(.is-chrome-hidden) .et-corner.is-bl,
+  .et-root:not(.is-chrome-hidden) .et-corner.is-br {
+    bottom: calc(max(0.35rem, env(safe-area-inset-bottom)) + 3.45rem);
+  }
+  .et-root.is-solar:not(.is-chrome-hidden) .et-corner.is-bl {
+    top: max(0.5rem, env(safe-area-inset-top));
+    bottom: auto;
+    left: 7.45rem;
+    flex-direction: column;
+  }
+  .et-root.is-solar:not(.is-chrome-hidden) .et-corner.is-br {
+    top: max(0.5rem, env(safe-area-inset-top));
+    bottom: auto;
+    left: 9.8rem;
+    right: auto;
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+/* A2 · Auto-hide comandi dopo 3,5 s di inattività (le schede .et-card / .et-sol-card NON si nascondono mai!) */
+.et-dock,
+.et-astrobar,
+.et-def-cluster,
+.et-sheet-handle,
+.et-sol-nav,
+.et-sol-zoom,
+.et-sol-col,
+.et-sol-caption,
+.et-imm-toggle {
+  transition: opacity 280ms ease, transform 280ms ease;
+}
+.et-root.is-chrome-hidden .et-dock,
+.et-root.is-chrome-hidden .et-astrobar,
+.et-root.is-chrome-hidden .et-def-cluster,
+.et-root.is-chrome-hidden .et-sheet-handle,
+.et-root.is-chrome-hidden .et-sol-nav,
+.et-root.is-chrome-hidden .et-sol-zoom,
+.et-root.is-chrome-hidden .et-sol-col,
+.et-root.is-chrome-hidden .et-sol-caption,
+.et-root.is-chrome-hidden .et-imm-toggle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A4 · Modalità immersiva: nasconde TUTTO tranne la scena 3D e un tasto discreto di uscita */
+.et-root.is-immersive .et-dock,
+.et-root.is-immersive .et-astrobar,
+.et-root.is-immersive .et-def-cluster,
+.et-root.is-immersive .et-sheet-handle,
+.et-root.is-immersive .et-corners,
+.et-root.is-immersive .et-surface-bar,
+.et-root.is-immersive .et-sol-nav,
+.et-root.is-immersive .et-sol-zoom,
+.et-root.is-immersive .et-sol-col,
+.et-root.is-immersive .et-sol-caption,
+.et-root.is-immersive .et-sol-list {
+  opacity: 0;
+  pointer-events: none;
+}
+.et-imm-exit {
+  position: fixed;
+  right: max(0.75rem, env(safe-area-inset-right));
+  bottom: max(0.75rem, env(safe-area-inset-bottom));
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0.45rem 0.78rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(10, 15, 24, 0.45);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--color-fg);
+  font-size: 0.75rem;
+  opacity: 0.46;
+  cursor: pointer;
+  transition: opacity 200ms ease, background 200ms ease;
+}
+.et-imm-exit:hover,
+.et-imm-exit:focus-visible {
+  opacity: 0.96;
+  background: rgba(14, 22, 36, 0.85);
+}
+.et-imm-exit svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+/* A5 · Maniglia discreta sopra il dock (scorciatoia facoltativa per il Pannello, niente swipe dal bordo laterale) */
+.et-sheet-handle {
+  display: none;
+}
+@media (max-width: 959.98px) and (min-height: 30.01rem) {
+  .et-sheet-handle {
+    position: fixed;
+    left: 50%;
+    bottom: calc(max(0.5rem, env(safe-area-inset-bottom)) + 6.75rem);
+    transform: translateX(-50%);
+    z-index: 11;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.4rem;
+    height: 1.2rem;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .et-root.is-solar .et-sheet-handle {
+    display: none;
+  }
+  .et-sheet-handle i {
+    display: block;
+    width: 2.2rem;
+    height: 0.24rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.34);
+  }
+}
+
+/* B · Difendi la Terra su mobile: HUD minimale semitrasparente IN ALTO, extra espandibili e attenuati durante la mira */
+.et-def-core-hp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+.et-def-ext-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  min-height: 2rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+.et-def-ext-btn svg {
+  width: 0.85rem;
+  height: 0.85rem;
+  transition: transform 180ms ease;
+}
+.et-def-ext-btn.is-on svg {
+  transform: rotate(180deg);
+}
+.et-def-extras {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  transition: opacity 180ms ease;
+}
+.et-def-hud.is-aiming .et-def-extras,
+.et-def-hud.is-aiming .et-def-acts {
+  opacity: 0.25;
+}
+@media (max-width: 959.98px) {
+  .et-root.is-defense .et-def-cluster {
+    display: none;
+  }
+  .et-root.is-defense .et-def-hud {
+    top: max(0.5rem, env(safe-area-inset-top));
+    bottom: auto;
+    left: max(0.55rem, env(safe-area-inset-left));
+    right: max(0.55rem, env(safe-area-inset-right));
+    transform: none;
+  }
+  .et-def-bar {
+    flex-wrap: wrap;
+    row-gap: 0.35rem;
+    max-width: 100%;
+    padding: 0.28rem 0.55rem;
+  }
+  .et-def-hud:not(.is-extras) .et-def-extras {
+    display: none;
+  }
+  .et-def-hud.is-extras .et-def-extras {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    padding-top: 0.2rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+  }
+}
+.et-pause-opt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+}
+.et-pause-opt svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+/* C · Navigazione Sistema solare: ‹ › nella scheda, indicatore posizione, swipe orizzontale fluido */
+.et-sol-card {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.et-sol-pos {
+  margin-left: 0.2rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+.et-sol-head-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+.et-sol-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+.et-sol-step-btn {
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+}
+@media (pointer: coarse) {
+  .et-sol-step-btn {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+}
+
+/* Rispetta prefers-reduced-motion su tutte le animazioni v34 */
+@media (prefers-reduced-motion: reduce) {
+  .et-dock,
+  .et-astrobar,
+  .et-def-cluster,
+  .et-sheet-handle,
+  .et-sol-nav,
+  .et-sol-zoom,
+  .et-sol-col,
+  .et-sol-caption,
+  .et-imm-toggle,
+  .et-imm-exit,
+  .et-def-extras,
+  .et-def-ext-btn svg {
+    transition: none;
+  }
+}

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Axis3d, Globe2, Map, Moon, Satellite, SlidersHorizontal, Trophy, X } from "lucide-react";
+import { Axis3d, ChevronDown, Clock, Compass, EyeOff, Gauge, Globe2, Map, Minimize2, Moon, Radio, Satellite, SlidersHorizontal, Trophy, Volume2, VolumeX, X } from "lucide-react";
 import { ArcadeLeaderboard, type PendingScore } from "@/components/arcade-leaderboard";
 import { isHighScore } from "@/earth/arcade-lb";
 import "@/styles/arcade-lb.css";
@@ -7,6 +7,7 @@ import { loadFlags, saveFlag, type EarthApi, type Flags, type Telemetry } from "
 import { ACRONYMS, isSunSync, satInfo } from "@/earth/sat-info";
 import { BALANCE } from "@/earth/defense-balance";
 import { SolarView, type FarSat } from "@/components/solar-view";
+import { AUTO_HIDE_MS, shouldAutoHideChrome } from "@/earth/v34-nav";
 import type { MissionFilter, SolarScale } from "@/earth/solar";
 
 const EMPTY: Telemetry = {
@@ -66,6 +67,15 @@ export function EarthTrip() {
   } | null>(null);
   const [lbOpen, setLbOpen] = useState(false);
   const [lbPending, setLbPending] = useState<PendingScore | null>(null);
+  // v34 · Interfaccia immersiva: auto-hide comandi dopo 3,5 s, icone angolo espandibili, modalità immersiva.
+  const [chromeHidden, setChromeHidden] = useState(false);
+  const [immersive, setImmersive] = useState(false);
+  const [cornerOpen, setCornerOpen] = useState<"live" | "clock" | "coords" | "tel" | null>(null);
+  const [defAiming, setDefAiming] = useState(false);
+  const lastActiveRef = useRef(Date.now());
+  const pointerInChromeRef = useRef(false);
+  const immersiveTapRef = useRef<{ x: number; y: number; id: number; multi: boolean } | null>(null);
+  const swipeHandleRef = useRef<{ y: number; id: number } | null>(null);
   const [defenseState, setDefenseState] = useState<HudState>({
     wave: 1,
     earthHP: 100,
@@ -309,6 +319,116 @@ export function EarthTrip() {
     setViewScale("earth");
   }
 
+  // v34 · Auto-hide comandi dopo 3,5 s di inattività; le schede aperte dall'utente non si chiudono mai a tempo.
+  useEffect(() => {
+    const wake = () => {
+      lastActiveRef.current = Date.now();
+      setChromeHidden(false);
+    };
+    let lastMove = 0;
+    const onMove = (ev: PointerEvent) => {
+      const target = ev.target as Element | null;
+      pointerInChromeRef.current = Boolean(target?.closest?.(".et-dock, .et-astrobar, .et-def-cluster, .et-sol-nav, .et-sol-zoom, .et-sol-col, .et-corners, .et-sheet"));
+      const now = Date.now();
+      if (now - lastMove < 220) return;
+      lastMove = now;
+      lastActiveRef.current = now;
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        if (immersive) {
+          setImmersive(false);
+          wake();
+          return;
+        }
+        if (cornerOpen) {
+          setCornerOpen(null);
+          return;
+        }
+      }
+      wake();
+    };
+    const onDown = (ev: PointerEvent) => {
+      const target = ev.target as Element | null;
+      if (cornerOpen && !target?.closest?.(".et-corners")) setCornerOpen(null);
+      if (immersive) {
+        if (target?.closest?.(".et-imm-exit")) return;
+        if (immersiveTapRef.current) {
+          immersiveTapRef.current.multi = true;
+        } else {
+          immersiveTapRef.current = { x: ev.clientX, y: ev.clientY, id: ev.pointerId, multi: false };
+        }
+        return;
+      }
+      wake();
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (!immersive) return;
+      const tap = immersiveTapRef.current;
+      if (!tap) return;
+      if (tap.id === ev.pointerId) {
+        immersiveTapRef.current = null;
+        if (!tap.multi && Math.hypot(ev.clientX - tap.x, ev.clientY - tap.y) < 8) {
+          setImmersive(false);
+          wake();
+        }
+      }
+    };
+    const onCancel = () => {
+      immersiveTapRef.current = null;
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onCancel, true);
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("wheel", wake, { passive: true });
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("focusin", wake);
+    const id = window.setInterval(() => {
+      const hide = shouldAutoHideChrome({
+        idleMs: Date.now() - lastActiveRef.current,
+        defenseActive,
+        panelOpen: panel,
+        modalOpen: tutorial || lbOpen || Boolean(gameOver),
+        immersive,
+        cornerExpanded: cornerOpen !== null,
+        pointerInsideChrome: pointerInChromeRef.current,
+      });
+      setChromeHidden(hide);
+    }, 350);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("wheel", wake);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("focusin", wake);
+    };
+  }, [defenseActive, panel, tutorial, lbOpen, gameOver, immersive, cornerOpen]);
+
+  // v34 · In Difesa mobile, attenua gli extra HUD durante il movimento di mira.
+  useEffect(() => {
+    if (!defenseActive) {
+      setDefAiming(false);
+      return;
+    }
+    let timer = 0;
+    const onAim = (ev: PointerEvent) => {
+      const target = ev.target as Element | null;
+      if (target?.closest?.(".et-def-hud, .et-modal, .et-tpanel, .et-zoom")) return;
+      setDefAiming(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setDefAiming(false), 650);
+    };
+    window.addEventListener("pointermove", onAim, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointermove", onAim);
+    };
+  }, [defenseActive]);
+
   function toggle<K extends keyof Flags>(key: K) {
     // Solo chi tocca un interruttore salva le preferenze: gli altri seguono i default della versione.
     const next = { ...flagsRef.current, [key]: !flagsRef.current[key] };
@@ -327,7 +447,7 @@ export function EarthTrip() {
   const sel = tel.selection;
 
   return (
-    <main className={["et-root", solar ? "is-solar" : "", solarHide ? "is-solar-cover" : "", astroBar ? "has-astrobar" : "", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : "", placeBad ? "is-place-bad" : "", defenseActive && defenseState.turretPanel ? "is-tpanel" : ""].filter(Boolean).join(" ")}>
+    <main className={["et-root", solar ? "is-solar" : "", solarHide ? "is-solar-cover" : "", astroBar ? "has-astrobar" : "", defenseActive ? "is-defense" : "", defenseState.shop ? "is-shop" : "", placeBad ? "is-place-bad" : "", defenseActive && defenseState.turretPanel ? "is-tpanel" : "", chromeHidden && !immersive ? "is-chrome-hidden" : "", immersive ? "is-immersive" : ""].filter(Boolean).join(" ")} data-chrome-hidden={chromeHidden ? "1" : "0"} data-immersive={immersive ? "1" : "0"} data-auto-hide-ms={AUTO_HIDE_MS}>
       <div ref={stageRef} className="et-stage" tabIndex={-1} />
       {!ready && !error ? <div className="et-boot">Sincronizzazione effemeridi</div> : null}
       {error ? (
@@ -357,6 +477,126 @@ export function EarthTrip() {
           <small>{local} locale</small>
         </div>
       </header>
+
+      {!defenseActive && !immersive ? (
+        <div className="et-corners" aria-label="Indicatori rapidi">
+          <div className={cornerOpen === "live" ? "et-corner is-tl is-open" : "et-corner is-tl"}>
+            <div className="et-corner-row">
+              <button
+                type="button"
+                className="et-corner-pill"
+                aria-expanded={cornerOpen === "live"}
+                aria-label="Stato live e telemetria TLE"
+                data-testid="corner-live"
+                onClick={() => setCornerOpen((c) => (c === "live" ? null : "live"))}
+              >
+                <i className={sim ? "et-dot is-sim" : "et-dot"} aria-hidden="true" />
+                <Radio aria-hidden="true" />
+                <span>{sim ? `Sim ${hours > 0 ? "+" : ""}${hours}h` : "LIVE"}</span>
+              </button>
+              <button
+                type="button"
+                className="et-corner-pill et-imm-toggle"
+                aria-pressed={immersive}
+                aria-label="Modalità immersiva"
+                title="Modalità immersiva"
+                data-testid="immersive-btn"
+                onClick={() => {
+                  setPanel(false);
+                  setCornerOpen(null);
+                  setImmersive((v) => !v);
+                }}
+              >
+                <EyeOff aria-hidden="true" />
+                <span className="et-imm-lbl">Immersiva</span>
+              </button>
+            </div>
+            {cornerOpen === "live" ? (
+              <div className="et-corner-pop" role="region" aria-label="Dettaglio stato live" data-testid="corner-pop-live">
+                <strong>EarthTrip · {sim ? `Simulazione ${hours > 0 ? "+" : ""}${hours} h` : "Tempo reale"}</strong>
+                <span>{tel.tle === "live" ? "Effemeridi TLE live" : "Effemeridi TLE di bordo"}{tel.fps > 0 ? ` · ${tel.fps} fps` : ""}</span>
+              </div>
+            ) : null}
+          </div>
+
+          <div className={cornerOpen === "clock" ? "et-corner is-tr is-open" : "et-corner is-tr"}>
+            <button
+              type="button"
+              className="et-corner-pill"
+              aria-expanded={cornerOpen === "clock"}
+              aria-label="Orario UTC e locale"
+              data-testid="corner-clock"
+              onClick={() => setCornerOpen((c) => (c === "clock" ? null : "clock"))}
+            >
+              <Clock aria-hidden="true" />
+              <span>{utc.slice(0, 5)} UTC</span>
+            </button>
+            {cornerOpen === "clock" ? (
+              <div className="et-corner-pop" role="region" aria-label="Dettaglio orario" data-testid="corner-pop-clock">
+                <strong>{utc} UTC</strong>
+                <span>{local} locale</span>
+              </div>
+            ) : null}
+          </div>
+
+          <div className={cornerOpen === "coords" ? "et-corner is-bl is-open" : "et-corner is-bl"}>
+            <button
+              type="button"
+              className="et-corner-pill"
+              aria-expanded={cornerOpen === "coords"}
+              aria-label="Coordinate e punto subsolare"
+              data-testid="corner-coords"
+              onClick={() => setCornerOpen((c) => (c === "coords" ? null : "coords"))}
+            >
+              <Compass aria-hidden="true" />
+              <span>{solar ? "Sistema solare" : tel.lat == null || tel.lon == null ? "—" : `${fmtLat(tel.lat)} ${fmtLon(tel.lon)}`}</span>
+            </button>
+            {cornerOpen === "coords" ? (
+              <div className="et-corner-pop" role="region" aria-label="Dettaglio coordinate" data-testid="corner-pop-coords">
+                <strong>{solar ? "Vista eliocentrica 3D" : tel.lat == null || tel.lon == null ? "Coordinate non disponibili" : `${fmtLat(tel.lat)} · ${fmtLon(tel.lon)}`}</strong>
+                <span>Sole: {fmtLat(tel.subsolarLat)} {fmtLon(tel.subsolarLon)}</span>
+              </div>
+            ) : null}
+          </div>
+
+          <div className={cornerOpen === "tel" ? "et-corner is-br is-open" : "et-corner is-br"}>
+            <button
+              type="button"
+              className="et-corner-pill"
+              aria-expanded={cornerOpen === "tel"}
+              aria-label="Telemetria quota e corpo"
+              data-testid="corner-tel"
+              onClick={() => setCornerOpen((c) => (c === "tel" ? null : "tel"))}
+            >
+              <Gauge aria-hidden="true" />
+              <span>{solar ? (distScale === "real" ? "Scala reale" : "Compressa") : tel.altKm == null ? "—" : formatKm(tel.altKm)}</span>
+            </button>
+            {cornerOpen === "tel" ? (
+              <div className="et-corner-pop" role="region" aria-label="Dettaglio telemetria" data-testid="corner-pop-tel">
+                <strong>{solar ? "Sistema solare" : tel.body === "moon" ? "Luna" : "Terra"}</strong>
+                <span>{solar ? `Distanze: ${distScale === "real" ? "reali" : "compresse"}` : `Quota: ${tel.altKm == null ? "—" : formatKm(tel.altKm)}`}</span>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {immersive && !defenseActive ? (
+        <button
+          type="button"
+          className="et-imm-exit"
+          aria-label="Esci da modalità immersiva"
+          data-testid="immersive-exit"
+          onClick={() => {
+            setImmersive(false);
+            lastActiveRef.current = Date.now();
+            setChromeHidden(false);
+          }}
+        >
+          <Minimize2 aria-hidden="true" />
+          <span>Esci</span>
+        </button>
+      ) : null}
 
       <div className="et-def-cluster">
         {!defenseActive ? (
@@ -400,6 +640,15 @@ export function EarthTrip() {
           <DefenseHud
             state={defenseState}
             api={apiRef}
+            aiming={defAiming}
+            onRestart={() => {
+              apiRef.current?.exitDefense();
+              setGameOver(null);
+              window.setTimeout(() => {
+                apiRef.current?.enterDefense();
+                stageRef.current?.focus({ preventScroll: true });
+              }, 20);
+            }}
             onQuit={() => {
               apiRef.current?.exitDefense();
               setDefenseActive(false);
@@ -601,7 +850,30 @@ export function EarthTrip() {
         </article>
       ) : null}
 
-      <nav className="et-dock" aria-label="Navigazione missione" inert={defenseActive || undefined}>
+      {!defenseActive && !immersive && !panel ? (
+        <button
+          type="button"
+          className="et-sheet-handle"
+          aria-label="Apri pannello controlli (o scorri verso l'alto)"
+          data-testid="sheet-handle"
+          onClick={() => setPanel(true)}
+          onPointerDown={(e) => {
+            swipeHandleRef.current = { y: e.clientY, id: e.pointerId };
+          }}
+          onPointerUp={(e) => {
+            const s = swipeHandleRef.current;
+            swipeHandleRef.current = null;
+            if (s && s.id === e.pointerId && s.y - e.clientY > 24) setPanel(true);
+          }}
+          onPointerCancel={() => {
+            swipeHandleRef.current = null;
+          }}
+        >
+          <i aria-hidden="true" />
+        </button>
+      ) : null}
+
+      <nav className="et-dock" aria-label="Navigazione missione" inert={defenseActive || immersive || undefined}>
         <button type="button" className={tel.view === "iss" ? "et-btn is-on" : "et-btn"} aria-pressed={tel.view === "iss"} onClick={() => { leaveSolar(); apiRef.current?.goIss(); }}>
           <Satellite />
           ISS
@@ -636,7 +908,6 @@ export function EarthTrip() {
           <SlidersHorizontal />
           Pannello
         </button>
-
       </nav>
 
       <aside ref={sheetRef} className={panel ? "et-sheet is-open" : "et-sheet"} aria-label="Controlli" inert={!panel || defenseActive || undefined}>
@@ -1280,6 +1551,7 @@ type HudState = {
   bossTele?: { angle: number; left: number } | null;
   lastRun?: { score: number; wave: number } | null;
   paused?: boolean;
+  muted?: boolean;
   turretMax?: number;
 };
 
@@ -1378,7 +1650,8 @@ function edgeSpot(angle: number) {
   return { x: w / 2 + c * t, y: h / 2 - s * t };
 }
 
-function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: EarthApi | null }; onQuit: () => void }) {
+function DefenseHud({ state, api, aiming, onRestart, onQuit }: { state: HudState; api: { current: EarthApi | null }; aiming: boolean; onRestart: () => void; onQuit: () => void }) {
+  const [extrasOpen, setExtrasOpen] = useState(false);
   const frozen = (state.freezeLeft ?? 0) > 0;
   const ready = state.lunarEnergy >= 100 && !frozen;
   const shop = Boolean(state.shop);
@@ -1478,49 +1751,63 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
   };
   return (
     <>
-      <div className={frozen ? "et-def-hud is-frozen" : "et-def-hud"}>
+      <div className={[ "et-def-hud", frozen ? "is-frozen" : "", aiming ? "is-aiming" : "", extrasOpen ? "is-extras" : "" ].filter(Boolean).join(" ")} data-aiming={aiming ? "1" : "0"}>
         <div className="et-def-bar">
           {!shop && !guide && !placing ? (
-            <button type="button" className="et-pause" aria-label="Pausa" onClick={() => buy("pause")}>
+            <button type="button" className="et-pause" aria-label="Pausa" data-testid="def-pause-btn" onClick={() => buy("pause")}>
               <IconPause />
             </button>
           ) : null}
-          <span className="et-def-w" aria-label={state.boss ? `Boss, ondata ${state.wave}` : shop ? `Fine ondata ${state.wave}` : `Ondata ${state.wave}`}>{waveLabel}</span>
-          <span className="et-def-hp" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, (state.earthHP / (state.earthMax ?? 100)) * 100))}%` }} /></span>
-          <span aria-label={`Integrità Terra ${Math.round(state.earthHP)} su ${state.earthMax ?? 100}`}>{Math.round(state.earthHP)} HP</span>
-          <span className="et-def-pt" aria-label={`${exp} punti`}>{exp} pt</span>
-          {state.shield ? (
-            <span className="is-shield" aria-label={`Scudo, ${state.shield} colpi`}>
-              <IconShield />
-              {state.shield}
-            </span>
-          ) : null}
-          {frozen ? <span className="is-freeze">Gelo {Math.ceil(state.freezeLeft ?? 0)} s</span> : null}
-          {frozen && !shop && !guide ? (
-            <button type="button" className="et-freeze-shop" onClick={() => buy("freeze-shop")}>
-              Shop
-            </button>
-          ) : null}
-          <span className="et-def-rec" aria-label={`Record ${rec}`}>Rec {rec}</span>
-          {state.lastRun ? <span className="et-def-last" aria-label={`Ultima partita ${state.lastRun.score}`}>Ult {state.lastRun.score}</span> : null}
+          <span className="et-def-core-hp" data-testid="def-hp" aria-label={`Integrità Terra ${Math.round(state.earthHP)} su ${state.earthMax ?? 100}`}>
+            <span className="et-def-hp" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, (state.earthHP / (state.earthMax ?? 100)) * 100))}%` }} /></span>
+            <span>{Math.round(state.earthHP)} HP</span>
+          </span>
+          <span className="et-def-pt" data-testid="def-score" aria-label={`${exp} punti`}>{exp} pt</span>
           <button
             type="button"
-            className={ready ? "et-lunar is-ready" : "et-lunar"}
-            aria-label="Impulso lunare"
-            disabled={!ready}
-            onClick={() => api.current?.triggerLunarPulse()}
+            className={extrasOpen ? "et-def-ext-btn is-on" : "et-def-ext-btn"}
+            aria-expanded={extrasOpen}
+            aria-label="Dettagli e comandi extra"
+            data-testid="def-extras-btn"
+            onClick={() => setExtrasOpen((v) => !v)}
           >
-            <svg className="et-lunar-ring" viewBox="0 0 36 36" aria-hidden="true">
-              <circle cx="18" cy="18" r="15.5" />
-              <circle
-                cx="18"
-                cy="18"
-                r="15.5"
-                style={{ strokeDasharray: `${(Math.max(0, Math.min(100, state.lunarEnergy)) / 100) * 97.4} 97.4` }}
-              />
-            </svg>
-            <IconLunar />
+            <span className="et-def-w">{waveLabel}</span>
+            <ChevronDown aria-hidden="true" />
           </button>
+          <div className="et-def-extras" data-testid="def-extras">
+            {state.shield ? (
+              <span className="is-shield" aria-label={`Scudo, ${state.shield} colpi`}>
+                <IconShield />
+                {state.shield}
+              </span>
+            ) : null}
+            {frozen ? <span className="is-freeze">Gelo {Math.ceil(state.freezeLeft ?? 0)} s</span> : null}
+            {frozen && !shop && !guide ? (
+              <button type="button" className="et-freeze-shop" onClick={() => buy("freeze-shop")}>
+                Shop
+              </button>
+            ) : null}
+            <span className="et-def-rec" aria-label={`Record ${rec}`}>Rec {rec}</span>
+            {state.lastRun ? <span className="et-def-last" aria-label={`Ultima partita ${state.lastRun.score}`}>Ult {state.lastRun.score}</span> : null}
+            <button
+              type="button"
+              className={ready ? "et-lunar is-ready" : "et-lunar"}
+              aria-label="Impulso lunare"
+              disabled={!ready}
+              onClick={() => api.current?.triggerLunarPulse()}
+            >
+              <svg className="et-lunar-ring" viewBox="0 0 36 36" aria-hidden="true">
+                <circle cx="18" cy="18" r="15.5" />
+                <circle
+                  cx="18"
+                  cy="18"
+                  r="15.5"
+                  style={{ strokeDasharray: `${(Math.max(0, Math.min(100, state.lunarEnergy)) / 100) * 97.4} 97.4` }}
+                />
+              </svg>
+              <IconLunar />
+            </button>
+          </div>
         </div>
         {bossMax > 0 && state.bossName ? (
           <span className={`et-bossname${state.bossWeak === "open" ? " is-open" : state.bossWeak === "charge" ? " is-charge" : ""}`} aria-live="polite">
@@ -1734,7 +2021,17 @@ function DefenseHud({ state, api, onQuit }: { state: HudState; api: { current: E
             <button type="button" className="et-modal-go" data-autofocus onClick={() => buy("unpause")}>
               Riprendi
             </button>
-            <button type="button" className="et-modal-alt" onClick={onQuit}>
+            <button type="button" className="et-modal-alt et-pause-opt" data-testid="def-mute-btn" onClick={() => buy("mute-toggle")}>
+              {state.muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+              <span>{state.muted ? "Suoni: disattivati" : "Suoni: attivi"}</span>
+            </button>
+            <button type="button" className="et-modal-alt" data-testid="def-guide-btn" onClick={() => buy("open-guide")}>
+              Guida rapida
+            </button>
+            <button type="button" className="et-modal-alt" data-testid="def-restart-btn" onClick={onRestart}>
+              Ricomincia
+            </button>
+            <button type="button" className="et-modal-alt" data-testid="def-quit-btn" onClick={onQuit}>
               Esci dalla partita
             </button>
           </div>

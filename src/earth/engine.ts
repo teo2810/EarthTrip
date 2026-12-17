@@ -253,6 +253,7 @@ export function mountEarth(
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.enablePan = false;
+  controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
   controls.zoomSpeed = 0.65;
   controls.rotateSpeed = 0.55;
   controls.minDistance = 1.02;

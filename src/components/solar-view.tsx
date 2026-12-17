@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from "react";
 import { Body, SiderealTime } from "astronomy-engine";
-import { ChevronDown, Globe2, Minus, Orbit, Plus, Scan, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Globe2, Minus, Orbit, Plus, Scan, X } from "lucide-react";
 import { SolarGL, type MoonScreen } from "@/components/solar-gl";
 import {
   AU_KM,
@@ -53,6 +53,7 @@ import {
 } from "@/earth/solar";
 import { BODIES, ECLIPTIC_OBLIQUITY, MOONS, MOON_BY_ID, SUN, bodyRadiusF, moonOffset, poleWorld, ringOuterRatio, type Moon, type MoonId } from "@/earth/bodies";
 import { ZERO_VEL, applyPanBy, applyZoomAt, camFromGlobe, distForExtent, flightAt, globeToWorld, makeFlight, stepDamping, type Cam, type CamVel, type Flight, type GlobeCam } from "@/earth/solar-cam";
+import { autoOrbitDelta, bodyZoomLimits, cinematicFlightMs, classifyCardSwipe, showSecondaryLabel, solarOrderPos, stepSolarBody } from "@/earth/v34-nav";
 import { DBL_MS, isDoubleClick, nearestPlanet as nearestHit, pickTarget, type HitBody, type HitKind, type HitLabel } from "@/earth/solar-hit";
 
 export type FarSat = { name: string; norad: number; apogeeKm: number };
@@ -112,7 +113,7 @@ const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia
  * la scena fra i due clic di un doppio clic. Il suo rettangolo serve solo a centrare il pianeta inquadrato, con un
  * passaggio animato che parte dopo la finestra del doppio clic.
  */
-const BASE_OBS = [".et-dock", ".et-top", ".et-astrobar", ".et-def-cluster", ".et-def-toggle", ".et-lb-toggle", ".et-sheet.is-open"];
+const BASE_OBS = [".et-dock", ".et-top", ".et-astrobar", ".et-def-cluster", ".et-def-toggle", ".et-lb-toggle", ".et-sheet.is-open", ".et-corner-pill"];
 const CARD_OBS = [...BASE_OBS, ".et-sol-card"];
 const ZERO: Rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
 const sameRect = (a: Rect, b: Rect) => Math.abs(a.x0 - b.x0) < 1 && Math.abs(a.y0 - b.y0) < 1 && Math.abs(a.x1 - b.x1) < 1 && Math.abs(a.y1 - b.y1) < 1;
@@ -215,6 +216,14 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const [focus, setFocus] = useState<FocusTarget | null>(null);
   const flightRef = useRef<{ f: Flight; focus: FocusTarget | null; done?: () => void } | null>(null);
   const [flying, setFlying] = useState(false);
+  const [autoOrbit, setAutoOrbit] = useState(false);
+  const autoOrbitRef = useRef(false);
+  const stopAutoOrbit = useCallback(() => {
+    if (autoOrbitRef.current) {
+      autoOrbitRef.current = false;
+      setAutoOrbit(false);
+    }
+  }, []);
   const [opaque, setOpaque] = useState(phase !== "enter");
   // fase effettiva: "enter" finché la camera non ha finito di allontanarsi dalla Terra
   const [live, setLive] = useState(phase !== "enter");
@@ -435,12 +444,14 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const fly = useCallback(
     (to: Cam, ms: number, nextFocus: FocusTarget | null, done?: () => void) => {
       stopDamping();
+      stopAutoOrbit();
       const from = camRef.current;
-      flightRef.current = { f: makeFlight(from, to, reduced ? 0 : ms, performance.now()), focus: nextFocus, done };
+      const dur = reduced ? 0 : ms === T_FLY ? cinematicFlightMs(from, to, false) : ms;
+      flightRef.current = { f: makeFlight(from, to, dur, performance.now()), focus: nextFocus, done };
       setFocus(null);
       setFlying(true);
     },
-    [reduced, stopDamping],
+    [reduced, stopDamping, stopAutoOrbit],
   );
   useEffect(() => {
     if (!flying) return;
@@ -454,6 +465,10 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         flightRef.current = null;
         setFocus(fr.focus);
         setFlying(false);
+        if (fr.focus && !reduced) {
+          autoOrbitRef.current = true;
+          setAutoOrbit(true);
+        }
         fr.done?.();
         return;
       }
@@ -461,7 +476,30 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [flying]);
+  }, [flying, reduced]);
+
+  // v34 · Leggera rotazione automatica attorno al corpo inquadrato quando è fermo (spenta con reduced-motion o al primo tocco).
+  useEffect(() => {
+    if (!autoOrbit || !focus || flying || reduced || phase === "leave") return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = () => {
+      if (!autoOrbitRef.current) return;
+      const now = performance.now();
+      const dt = (now - last) / 1000;
+      last = now;
+      const dYaw = autoOrbitDelta(dt, true, reduced);
+      if (dYaw > 0) {
+        const cur = camRef.current;
+        const next = { ...cur, yaw: (cur.yaw + dYaw) % 360 };
+        camRef.current = next;
+        setCam(next);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [autoOrbit, focus, flying, reduced, phase]);
 
   /**
    * Camera che inquadra un pianeta (con gli anelli): dal lato del Sole (emisfero illuminato, un po' di fase) e, per i
@@ -604,9 +642,10 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   }, [dist]);
 
   /* ---------------------------------------------------------------- zoom */
-  const focusR = focus ? bodyRadiusF(focus === "sun" ? SUN.radiusKm : BODIES[focus].radiusKm, dist) : 0;
-  const dMin = focus ? focusR * (focus === "sun" ? 2.15 : 2.1) : dist === "log" ? 0.08 : 0.0002;
-  const dMax = CAM_DIST * 2.5;
+  const moonLimKm = sel?.kind === "moon" ? MOON_BY_ID[sel.id].radiusKm : undefined;
+  const zoomLim = bodyZoomLimits(focus, dist, focus ? undefined : moonLimKm);
+  const dMin = zoomLim.min;
+  const dMax = zoomLim.max;
   const dMinRef = useRef(dMin);
   dMinRef.current = dMin;
   const focusRef = useRef(focus);
@@ -667,6 +706,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const earthXY = projectPolar(earth.lonDeg, scaleRadius(earth.rAu, dist), view);
 
   type Mk = { id: string; x: number; y: number; r: number; label: string; prio: number; kind: "planet" | "mission"; selected: boolean; off?: boolean; dim?: boolean };
+  const zoomFactor = whole.dist / Math.max(1e-6, cam.dist);
   const markers: Mk[] = [];
   const planetPos = new Map<string, { x: number; y: number; r: number; X: number; Z: number; rPx: number; front: boolean }>();
   for (const p of PLANETS) {
@@ -715,7 +755,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   }
   for (const row of probeRows) {
     const selected = sel?.kind === "probe" && sel.id === row.probe.id;
-    markers.push({
+    if (showSecondaryLabel("probe", zoomFactor, selected, compact)) markers.push({
       id: "m-" + row.probe.id,
       x: row.x,
       y: row.y,
@@ -732,7 +772,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const clusterXY = { x: earthXY.x + eo, y: earthXY.y - eo };
   if (layers.earthCluster) {
     const selected = sel?.kind === "cluster";
-    markers.push({ id: "m-cluster", x: clusterXY.x, y: clusterXY.y, r: 5, label: "Orbita terrestre", prio: selected ? 100 : 40, kind: "mission", selected });
+    if (showSecondaryLabel("cluster", zoomFactor, selected, compact)) markers.push({ id: "m-cluster", x: clusterXY.x, y: clusterXY.y, r: 5, label: "Orbita terrestre", prio: selected ? 100 : 40, kind: "mission", selected });
   }
   const farRows: { sat: FarSat; x: number; y: number }[] = [];
   if (layers.farSats) {
@@ -742,7 +782,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       const xy = { x: earthXY.x + Math.cos(a) * rr, y: earthXY.y + Math.sin(a) * rr * 0.9 };
       farRows.push({ sat, ...xy });
       const selected = sel?.kind === "far" && sel.norad === sat.norad;
-      markers.push({ id: "m-far-" + sat.norad, x: xy.x, y: xy.y, r: 4.5, label: sat.name, prio: selected ? 100 : 25, kind: "mission", selected });
+      if (showSecondaryLabel("far", zoomFactor, selected, compact)) markers.push({ id: "m-far-" + sat.norad, x: xy.x, y: xy.y, r: 4.5, label: sat.name, prio: selected ? 100 : 25, kind: "mission", selected });
     });
   }
 
@@ -807,6 +847,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   }, []);
   const onPointerDown = (e: RPointerEvent<SVGSVGElement>) => {
     stopDamping();
+    stopAutoOrbit();
     lastDragRef.current = null;
     if (flying && phase === "on") {
       flightRef.current = null;
@@ -904,6 +945,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     const sr = stageRef.current?.getBoundingClientRect();
     if (!sr || phase === "leave" || !opaque) return;
+    stopAutoOrbit();
     if (flying && phase === "on") {
       flightRef.current = null;
       setFlying(false);
@@ -925,6 +967,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   };
   const zoomCentre = (f: number) => {
     if (busy) return;
+    stopAutoOrbit();
     zoomAt(viewRef.current.cx, viewRef.current.cy, f);
   };
 
@@ -983,7 +1026,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
               ? { kind: "cluster" }
               : { kind: "far", norad: Number(key) };
   const coarse = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
-  const hitOpts = { minPlanetR: coarse || compact ? 18 : 14, probeR: coarse ? 12 : 10 };
+  const hitOpts = { minPlanetR: coarse || compact ? 22 : 16, minMoonR: coarse || compact ? 16 : 13, probeR: coarse ? 12 : 10, labelPad: coarse || compact ? 5 : 4 };
   const sameSel = (a: Sel | null, b: Sel | null) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
 
   // Il volo dopo un clic singolo parte alla fine della finestra del doppio clic: fra i due clic la scena è ferma.
@@ -1116,6 +1159,30 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     lastClick.current = null;
     choose(id === "sun" ? { kind: "sun" } : { kind: "planet", id }, 30);
   };
+  const stepBody = (dir: -1 | 1) => {
+    const cur: FocusTarget = sel?.kind === "sun" ? "sun" : sel?.kind === "planet" ? sel.id : focus ?? "sun";
+    const next = stepSolarBody(cur, dir);
+    pickFromList(next);
+  };
+  const stepBodyRef = useRef(stepBody);
+  stepBodyRef.current = stepBody;
+  useEffect(() => {
+    if (!sel || (sel.kind !== "sun" && sel.kind !== "planet")) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement) return;
+      if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        stepBodyRef.current(1);
+      } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        stepBodyRef.current(-1);
+      } else if (ev.key === "Escape") {
+        setSel(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sel]);
 
   // Inquadra: vola sull'oggetto scelto.
   const frame = (target: Sel | null = sel) => {
@@ -1319,6 +1386,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       data-scale={dist}
       data-missions={missions}
       data-gl={gl}
+      data-auto-orbit={autoOrbit ? "1" : "0"}
+      data-cam-yaw={cam.yaw.toFixed(2)}
       data-yaw={Math.round(yaw)}
       data-pitch={Math.round(pitch)}
       data-phase={phase === "leave" ? "leave" : live ? "on" : "enter"}
@@ -1672,8 +1741,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         </div>
       ) : null}
 
-      {selSun ? <SunCard date={date} curOpen={curOpen} onCur={setCurOpen} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
-      {selPlanet ? <PlanetCard planet={selPlanet} date={date} curOpen={curOpen} onCur={setCurOpen} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
+      {selSun ? <SunCard date={date} curOpen={curOpen} onCur={setCurOpen} onClose={() => setSel(null)} onFrame={() => frame()} onPrev={() => stepBody(-1)} onNext={() => stepBody(1)} orderPos={solarOrderPos("sun")} /> : null}
+      {selPlanet ? <PlanetCard planet={selPlanet} date={date} curOpen={curOpen} onCur={setCurOpen} onClose={() => setSel(null)} onFrame={() => frame()} onPrev={() => stepBody(-1)} onNext={() => stepBody(1)} orderPos={solarOrderPos(selPlanet.id)} /> : null}
       {moonSel ? <MoonCard moon={moonSel} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
       {probeSel ? <ProbeCard row={probeSel} date={date} onClose={() => setSel(null)} onFrame={() => frame()} /> : null}
       {sel?.kind === "cluster" ? (
@@ -1686,30 +1755,81 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
 
 /* ------------------------------------------------------------------ schede (stessa .et-card dei satelliti) */
 
-function CardHead({ title, sub, color, onClose }: { title: string; sub: string; color: string; onClose: () => void }) {
+function useCardSwipe(onPrev?: () => void, onNext?: () => void) {
+  const startRef = useRef<{ x: number; y: number; t: number; id: number } | null>(null);
+  return {
+    onPointerDown: (e: RPointerEvent<HTMLElement>) => {
+      if ((e.target as Element).closest?.("button, a")) return;
+      startRef.current = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+    },
+    onPointerUp: (e: RPointerEvent<HTMLElement>) => {
+      const s = startRef.current;
+      startRef.current = null;
+      if (!s || s.id !== e.pointerId) return;
+      const dir = classifyCardSwipe(e.clientX - s.x, e.clientY - s.y, performance.now() - s.t);
+      if (dir === -1) onNext?.();
+      else if (dir === 1) onPrev?.();
+    },
+    onPointerCancel: () => {
+      startRef.current = null;
+    },
+  };
+}
+
+function CardHead({
+  title,
+  sub,
+  color,
+  onClose,
+  onPrev,
+  onNext,
+  orderPos,
+}: {
+  title: string;
+  sub: string;
+  color: string;
+  onClose: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
+  orderPos?: { index: number; total: number };
+}) {
   return (
     <header>
       <div>
         <h2>
           <i className="et-sol-dot" style={{ background: color }} />
           {title}
+          {orderPos ? <span className="et-sol-pos">{orderPos.index}/{orderPos.total}</span> : null}
         </h2>
         <p>{sub}</p>
       </div>
-      <button type="button" className="et-icon-btn" aria-label="Chiudi scheda" onClick={onClose}>
-        <X />
-      </button>
+      <div className="et-sol-head-acts">
+        {onPrev && onNext ? (
+          <div className="et-sol-step" role="group" aria-label="Corpo precedente o successivo">
+            <button type="button" className="et-icon-btn et-sol-step-btn" aria-label="Corpo precedente" data-testid="sol-prev" onClick={onPrev}>
+              <ChevronLeft />
+            </button>
+            <button type="button" className="et-icon-btn et-sol-step-btn" aria-label="Corpo successivo" data-testid="sol-next" onClick={onNext}>
+              <ChevronRight />
+            </button>
+          </div>
+        ) : null}
+        <button type="button" className="et-icon-btn" aria-label="Chiudi scheda" onClick={onClose}>
+          <X />
+        </button>
+      </div>
     </header>
   );
 }
 
-function SunCard({ date, curOpen, onCur, onClose, onFrame }: { date: Date; curOpen: boolean; onCur: (open: boolean) => void; onClose: () => void; onFrame: () => void }) {
+function SunCard({ date, curOpen, onCur, onClose, onFrame, onPrev, onNext, orderPos }: { date: Date; curOpen: boolean; onCur: (open: boolean) => void; onClose: () => void; onFrame: () => void; onPrev: () => void; onNext: () => void; orderPos: { index: number; total: number } }) {
   const distMkm = earthDistanceMkm(Body.Sun, date);
   const distAu = (distMkm * 1e6) / AU_KM;
   const rRatio = Math.round(SUN_INFO.radiusKm / BODIES.terra.radiusKm);
+  const swipe = useCardSwipe(onPrev, onNext);
   return (
-    <article className="et-card et-sol-card" aria-label={"Scheda " + SUN_INFO.name} data-testid="sol-card">
-      <CardHead title={SUN_INFO.name} sub={SUN_INFO.type + " · " + fmtAu(distAu)} color={SUN_INFO.color} onClose={onClose} />
+    <article className="et-card et-sol-card" aria-label={"Scheda " + SUN_INFO.name} data-testid="sol-card" {...swipe}>
+      <CardHead title={SUN_INFO.name} sub={SUN_INFO.type + " · " + fmtAu(distAu)} color={SUN_INFO.color} onClose={onClose} onPrev={onPrev} onNext={onNext} orderPos={orderPos} />
       <div className="et-stats">
         <div>
           <b>{fmtMkm(distMkm)}</b>
@@ -1778,15 +1898,16 @@ function SunCard({ date, curOpen, onCur, onClose, onFrame }: { date: Date; curOp
   );
 }
 
-function PlanetCard({ planet: p, date, curOpen, onCur, onClose, onFrame }: { planet: Planet; date: Date; curOpen: boolean; onCur: (open: boolean) => void; onClose: () => void; onFrame: () => void }) {
+function PlanetCard({ planet: p, date, curOpen, onCur, onClose, onFrame, onPrev, onNext, orderPos }: { planet: Planet; date: Date; curOpen: boolean; onCur: (open: boolean) => void; onClose: () => void; onFrame: () => void; onPrev: () => void; onNext: () => void; orderPos: { index: number; total: number } }) {
   const s = helioState(p.body, date);
   const isEarth = p.id === "terra";
   const dEarth = isEarth ? 0 : earthDistanceMkm(p.body, date);
   const orb = fmtOrbitPeriod(p.periodDays);
   const sidereal = fmtDuration(p.rotationH);
+  const swipe = useCardSwipe(onPrev, onNext);
   return (
-    <article className="et-card et-sol-card" aria-label={`Scheda ${p.name}`} data-testid="sol-card">
-      <CardHead title={p.name} sub={`Pianeta · ${ordinal(p.order)} dal Sole · ${comma(s.rAu, 2)} UA`} color={p.color} onClose={onClose} />
+    <article className="et-card et-sol-card" aria-label={`Scheda ${p.name}`} data-testid="sol-card" {...swipe}>
+      <CardHead title={p.name} sub={`Pianeta · ${ordinal(p.order)} dal Sole · ${comma(s.rAu, 2)} UA`} color={p.color} onClose={onClose} onPrev={onPrev} onNext={onNext} orderPos={orderPos} />
       <div className="et-stats">
         <div>
           <b>{isEarth ? "—" : fmtMkm(dEarth)}</b>

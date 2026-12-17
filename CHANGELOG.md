@@ -1,5 +1,10 @@
 # Changelog
 
+## v34 — Interfaccia smartphone immersiva, Difesa mobile e navigazione Sistema solare
+- **Interfaccia immersiva**: scena 3D sempre a schermo intero (overlay semitrasparenti blur su dock, Astro, pannelli e schede), auto-hide comandi dopo 3,5 s di inattività con risveglio al primo tocco (le schede aperte dall'utente non si chiudono a tempo), 4 icone d'angolo sempre visibili ed espandibili (LIVE, orario, coordinate, telemetria), tasto «Modalità immersiva» con uscita discreta o tocco/Esc, gesti mobile sicuri (1 dito orbita, 2 dita pizzico + pan, maniglia inferiore facoltativa).
+- **Difendi la Terra su mobile**: HUD minimale semitrasparente in alto (Pausa, HP, punti sempre visibili; extra espandibili e attenuati durante la mira), mira diretta con tocco a camera bloccata, menu Pausa con Riprendi, Suoni on/off, Guida rapida, Ricomincia ed Esci.
+- **Navigazione Sistema solare**: transizioni di camera cinematiche con easing, passaggio rapido «‹ ›» e swipe orizzontale sulla scheda (`Sole → Nettuno`), rotazione automatica leggera sul corpo inquadrato che si ferma al primo tocco, limiti zoom sicuri per corpo (inclusi anelli di Saturno), LOD etichette senza sovrapposizioni, hit test generoso e supporto completo a `prefers-reduced-motion`.
+
 ## v33 · 2026-12-17
 
 - **Tabellone record arcade anni '90** (`src/earth/arcade-lb.ts`, `src/components/arcade-leaderboard.tsx`, `src/styles/arcade-lb.css`): pulsante **Tabellone** accanto a **Difendi la Terra** senza sovrapposizioni su desktop e mobile; modale top 10 CRT con inserimento sigla 3 lettere su nuovo record a fine partita e fallback in memoria se `localStorage` è bloccato; incluso nella build di `docs/`.

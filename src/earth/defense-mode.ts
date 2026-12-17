@@ -661,6 +661,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
   let runPersisted = false;
   /** Pausa esplicita (pulsante Pausa o scheda in background). */
   let paused = false;
+  let muted = false;
 
   function writeLog() {
     const file: SaveFile = {
@@ -1060,6 +1061,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
       placing: place?.kind ?? null,
       placeMsg,
       paused: paused && !panelPaused,
+      muted,
       turretPanel: turretPanel(),
       placeLocked: place?.locked ?? false,
       placeValid: place ? !tooClose(place.angle) : true,
@@ -1840,7 +1842,7 @@ export function createDefenseMode(hooks: DefenseHooks) {
   function sfx(kind: keyof typeof sounds) {
     sounds[kind] += 1;
     const ctx = actx;
-    if (!ctx || ctx.state !== "running" || document.hidden) return;
+    if (muted || !ctx || ctx.state !== "running" || document.hidden) return;
     const t0 = ctx.currentTime;
     const out = ctx.createGain();
     out.connect(ctx.destination);
@@ -3665,6 +3667,15 @@ export function createDefenseMode(hooks: DefenseHooks) {
     if (type === "unpause") {
       if (!paused) return false;
       paused = false;
+      return true;
+    }
+    if (type === "mute-toggle") {
+      muted = !muted;
+      return true;
+    }
+    if (type === "open-guide") {
+      paused = false;
+      state.guide = true;
       return true;
     }
     // v27: pannello delle modalità della torretta (funziona anche con il gioco fermo dal pannello stesso).
