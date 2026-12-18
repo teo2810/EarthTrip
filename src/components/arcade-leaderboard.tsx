@@ -9,6 +9,7 @@ type Tab = "local" | "shared";
 type SharedState = { rows: SharedEntry[] } | { invalid: true } | null;
 
 const SHARE_TITLE = "EarthTrip · Tabellone Difendi la Terra";
+const BAR_SEGMENTS = 14;
 
 function isAbort(e: unknown): boolean {
   return Boolean(e && typeof e === "object" && (e as { name?: string }).name === "AbortError");
@@ -47,6 +48,29 @@ function clearShareHash() {
   } catch {
     // ignora
   }
+}
+
+/** Trofeo vettoriale coerente con la scheda PNG v36. */
+function TrophySvg() {
+  return (
+    <svg className="et-arcade-trophy" viewBox="0 0 64 64" aria-hidden="true">
+      <defs>
+        <linearGradient id="et-lb-gold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fff1b0" />
+          <stop offset="52%" stopColor="#ffd04d" />
+          <stop offset="100%" stopColor="#d98916" />
+        </linearGradient>
+      </defs>
+      <circle cx="32" cy="32" r="29" fill="rgba(255, 208, 77, 0.09)" stroke="#ffd04d" strokeWidth="1.6" />
+      <path d="M18 19 H12 V26 C12 31 16 34 21 34" fill="none" stroke="#f7b831" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M46 19 H52 V26 C52 31 48 34 43 34" fill="none" stroke="#f7b831" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M19 16 H45 V28 C45 36 39 41 32 41 C25 41 19 36 19 28 Z" fill="url(#et-lb-gold)" />
+      <polygon points="32,21 33.9,25.2 38.5,25.7 35,28.7 36,33.2 32,30.8 28,33.2 29,28.7 25.5,25.7 30.1,25.2" fill="#4f2900" />
+      <rect x="29.5" y="40" width="5" height="6" fill="#e69a1e" />
+      <rect x="23" y="45" width="18" height="3.5" rx="1" fill="#f7b831" />
+      <rect x="20" y="48.5" width="24" height="4" rx="1" fill="#c97a10" />
+    </svg>
+  );
 }
 
 export function ArcadeLeaderboard({
@@ -166,6 +190,7 @@ export function ArcadeLeaderboard({
   const sharedInvalid = Boolean(shared && "invalid" in shared);
   const view: Tab = shared && !entering ? tab : "local";
   const shown: SharedEntry[] = view === "shared" ? sharedRows : scores;
+  const topScore = shown.length > 0 ? Math.max(1, shown[0].score) : 1;
   const canShare = !entering && shown.length > 0;
 
   const shareLink = async () => {
@@ -216,7 +241,6 @@ export function ArcadeLeaderboard({
           return;
         }
       }
-      // Desktop: download + copia negli appunti se supportata
       let downloaded = false;
       try {
         const href = URL.createObjectURL(blob);
@@ -262,11 +286,22 @@ export function ArcadeLeaderboard({
       }}
     >
       <div className="et-arcade-card">
-        <header>
-          <h2>HIGH SCORES</h2>
+        <span className="et-arcade-corner is-tl" aria-hidden="true" />
+        <span className="et-arcade-corner is-tr" aria-hidden="true" />
+        <span className="et-arcade-corner is-bl" aria-hidden="true" />
+        <span className="et-arcade-corner is-br" aria-hidden="true" />
+
+        <header className="et-arcade-head">
           <button type="button" className="et-arcade-x" onClick={handleClose} aria-label="Chiudi tabellone">
             ×
           </button>
+          <span className="et-arcade-pill">DIFENDI LA TERRA</span>
+          <div className="et-arcade-brand">EARTHTRIP</div>
+          <h2 className="et-arcade-sub">
+            <span className="et-arcade-sub-line" aria-hidden="true" />
+            <span>{view === "shared" ? "CONDIVISO · HIGH SCORES" : "HIGH SCORES"}</span>
+            <span className="et-arcade-sub-line" aria-hidden="true" />
+          </h2>
         </header>
 
         {!storageOk && view === "local" ? (
@@ -302,34 +337,37 @@ export function ArcadeLeaderboard({
 
         {entering && pending ? (
           <div className="et-arcade-enter" data-testid="arcade-lb-enter">
-            <p className="blink">NEW HIGH SCORE!</p>
-            <p className="et-arcade-pts">
-              {pending.score.toLocaleString("it-IT")} PT · ONDA {pending.wave}
-            </p>
-            <label className="et-arcade-label">
-              <span>SIGLA (3 LETTERE)</span>
-              <input
-                ref={inputRef}
-                type="text"
-                maxLength={3}
-                autoComplete="off"
-                spellCheck={false}
-                aria-label="Sigla 3 lettere"
-                data-testid="arcade-lb-input"
-                value={name}
-                onChange={(e) => setName(sanitizeInitials(e.target.value))}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    submit();
-                  }
-                }}
-              />
-            </label>
-            <div className="et-arcade-actions">
-              <button type="button" className="is-primary" onClick={submit} data-testid="arcade-lb-save">
-                SALVA
-              </button>
+            <div className="et-arcade-enter-box">
+              <p className="blink">NEW HIGH SCORE!</p>
+              <p className="et-arcade-pts">
+                <strong>{pending.score.toLocaleString("it-IT")}</strong> <span>PT</span>
+                <span className="et-arcade-wave-pill">ONDA {pending.wave}</span>
+              </p>
+              <label className="et-arcade-label">
+                <span>SIGLA (3 LETTERE)</span>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  maxLength={3}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="Sigla 3 lettere"
+                  data-testid="arcade-lb-input"
+                  value={name}
+                  onChange={(e) => setName(sanitizeInitials(e.target.value))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      submit();
+                    }
+                  }}
+                />
+              </label>
+              <div className="et-arcade-actions">
+                <button type="button" className="is-primary" onClick={submit} data-testid="arcade-lb-save">
+                  SALVA RECORD
+                </button>
+              </div>
             </div>
           </div>
         ) : view === "shared" && sharedInvalid ? (
@@ -341,17 +379,45 @@ export function ArcadeLeaderboard({
             {shown.length === 0 ? (
               <li className="empty">NESSUN RECORD ANCORA</li>
             ) : (
-              shown.map((s, i) => (
-                <li
-                  key={`${"at" in s ? (s as ScoreEntry).at : "s"}-${i}`}
-                  className={view === "local" && highlightAt === (s as ScoreEntry).at ? "is-new" : i === 0 && view === "shared" ? "is-new" : undefined}
-                >
-                  <span className="rank">{String(i + 1).padStart(2, "0")}</span>
-                  <span className="name">{s.name}</span>
-                  <span className="score">{s.score.toLocaleString("it-IT")}</span>
-                  <span className="wave">W{s.wave}</span>
-                </li>
-              ))
+              shown.map((s, i) => {
+                const isNew = view === "local" && highlightAt === (s as ScoreEntry).at;
+                const rowKey = ("at" in s ? String((s as ScoreEntry).at) : "s") + "-" + String(i);
+                if (i === 0) {
+                  return (
+                    <li key={rowKey} className={"et-arcade-hero" + (isNew ? " is-new" : "")} data-testid="arcade-lb-hero">
+                      <TrophySvg />
+                      <div className="et-arcade-hero-body">
+                        <div className="et-arcade-hero-meta">
+                          <span className="et-arcade-hero-tag">RECORD #1 · CAMPIONE</span>
+                          <span className="et-arcade-wave-pill">ONDA {s.wave}</span>
+                        </div>
+                        <div className="et-arcade-hero-main">
+                          <span className="name">{s.name}</span>
+                          <span className="score">
+                            {s.score.toLocaleString("it-IT")}
+                            <em>PT</em>
+                          </span>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                }
+                const filled = Math.max(1, Math.min(BAR_SEGMENTS, Math.round((s.score / topScore) * BAR_SEGMENTS)));
+                const tier = i === 1 ? "is-r2" : i === 2 ? "is-r3" : "is-rn";
+                return (
+                  <li key={rowKey} className={"et-arcade-row " + tier + (isNew ? " is-new" : "")}>
+                    <span className="rank">{String(i + 1).padStart(2, "0")}</span>
+                    <span className="name">{s.name}</span>
+                    <span className="et-arcade-bar" aria-hidden="true">
+                      {Array.from({ length: BAR_SEGMENTS }, (_, k) => (
+                        <i key={k} className={k < filled ? "is-on" : undefined} />
+                      ))}
+                    </span>
+                    <span className="score">{s.score.toLocaleString("it-IT")}</span>
+                    <span className="wave">W{s.wave}</span>
+                  </li>
+                );
+              })
             )}
           </ol>
         )}

@@ -202,15 +202,30 @@ export function equatorBasis(pole: Vec3): { e1: Vec3; e2: Vec3; pole: Vec3 } {
   return { e1, e2, pole: p };
 }
 
+/** Inclinazione orbitale reale della Luna sull'eclittica (gradi, NASA NSSDC) e nodo ascendente J2000. */
+export const LUNAR_INCLINATION_DEG = 5.145396;
+export const LUNAR_NODE_J2000_DEG = 125.0445;
+
+/** Polo del piano orbitale di una luna (v37: Luna inclinata di 5,145° sull'eclittica, o piatta se flat=true). */
+export function moonPole(m: Moon, flat = false): Vec3 {
+  if (m.parent === "terra") {
+    if (flat) return [0, 1, 0];
+    const inc = LUNAR_INCLINATION_DEG * DEG;
+    const om = LUNAR_NODE_J2000_DEG * DEG;
+    return [Math.sin(inc) * Math.sin(om), Math.cos(inc), Math.sin(inc) * Math.cos(om)];
+  }
+  return flat ? [0, 1, 0] : poleWorld(BODIES[m.parent]);
+}
+
 /**
  * Posizione di una luna relativa al pianeta (unità f) all'istante t (ms): orbita circolare nel piano equatoriale
- * del pianeta (Luna: piano dell'eclittica), moto antiorario visto dal polo (Tritone retrogrado).
+ * del pianeta (Luna: piano inclinato di 5,145° sull'eclittica, o piatto con flat=true), moto antiorario (Tritone retrogrado).
  */
-export function moonOffset(m: Moon, tMs: number, mode: SolarScale): Vec3 {
+export function moonOffset(m: Moon, tMs: number, mode: SolarScale, flat = false): Vec3 {
   const r = moonOrbitF(m, mode);
   const days = (tMs - Date.UTC(2000, 0, 1, 12)) / 86_400_000;
   const ang = (m.phase0 * DEG) + (2 * Math.PI * days) / m.periodDays;
-  const pole: Vec3 = m.parent === "terra" ? [0, 1, 0] : poleWorld(BODIES[m.parent]);
+  const pole = moonPole(m, flat);
   const { e1, e2 } = equatorBasis(pole);
   const c = Math.cos(ang) * r, s = Math.sin(ang) * r;
   return [e1[0] * c + e2[0] * s, e1[1] * c + e2[1] * s, e1[2] * c + e2[2] * s];

@@ -22,7 +22,6 @@ import {
   PLANET_BY_ID,
   PROBES,
   SUN_INFO,
-  cameraBasis,
   drawRadius,
   earthDistanceMkm,
   fit3d,
@@ -32,14 +31,18 @@ import {
   fmtMkm,
   fmtOrbitPeriod,
   helioState,
+  helioToWorld,
   orbitPath,
   pitchForSquash,
   placeLabels,
   polarToWorld,
+  polarToWorld3,
   probeState,
   distanceFromEarthAu,
   project3,
   projectPolar,
+  quatFromEuler,
+  viewBasis,
   scaleRadius,
   solarLayers,
   type LabelBox,
@@ -52,7 +55,7 @@ import {
   type SolarView as View,
 } from "@/earth/solar";
 import { BODIES, ECLIPTIC_OBLIQUITY, MOONS, MOON_BY_ID, SUN, bodyRadiusF, moonOffset, poleWorld, ringOuterRatio, type Moon, type MoonId } from "@/earth/bodies";
-import { ZERO_VEL, applyPanBy, applyZoomAt, camFromGlobe, distForExtent, flightAt, globeToWorld, makeFlight, stepDamping, type Cam, type CamVel, type Flight, type GlobeCam } from "@/earth/solar-cam";
+import { ZERO_VEL, applyPanBy, applyZoomAt, camBasis, camFromGlobe, camQuat, distForExtent, flightAt, globeToWorld, makeFlight, orbitCam, stepDamping, type Cam, type CamVel, type Flight, type GlobeCam } from "@/earth/solar-cam";
 import { autoOrbitDelta, bodyZoomLimits, cinematicFlightMs, classifyCardSwipe, showSecondaryLabel, solarOrderPos, stepSolarBody } from "@/earth/v34-nav";
 import { DBL_MS, isDoubleClick, nearestPlanet as nearestHit, pickTarget, type HitBody, type HitKind, type HitLabel } from "@/earth/solar-hit";
 
@@ -92,7 +95,6 @@ type Sel =
 type Rect = { x0: number; y0: number; x1: number; y1: number };
 
 const PROBE_KIND: Record<string, Probe["kind"]> = Object.fromEntries(PROBES.map((p) => [p.id, p.kind]));
-const clampPitch = (p: number) => Math.min(PITCH_MAX, Math.max(PITCH_MIN, p));
 const nfIt = new Intl.NumberFormat("it-IT");
 const comma = (x: number, d: number) => x.toFixed(d).replace(".", ",");
 const dateIt = (d: Date) => d.toLocaleDateString("it-IT", { day: "numeric", month: "short", year: "numeric" }).replace(".", "");
@@ -213,6 +215,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   }, []);
   /** Camera (null = inquadratura intera automatica, segue l'area libera). */
   const [camRaw, setCam] = useState<Cam | null>(null);
+  const [flatOrbits, setFlatOrbits] = useState(false);
   const [focus, setFocus] = useState<FocusTarget | null>(null);
   const flightRef = useRef<{ f: Flight; focus: FocusTarget | null; done?: () => void } | null>(null);
   const [flying, setFlying] = useState(false);
@@ -371,15 +374,27 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const pitchAuto = pitchForSquash(flat.Rx, flat.Ry);
   const fit = fit3d(fw, fh, 14, 0, pitchAuto);
   const focal = fit.R * CAM_DIST;
-  const whole: Cam = { tx: 0, tz: 0, dist: CAM_DIST, yaw: 0, pitch: pitchAuto, roll: 0, whole: 1, stage: 0 };
+  const whole: Cam = {
+    tx: 0,
+    ty: 0,
+    tz: 0,
+    dist: CAM_DIST,
+    yaw: 0,
+    pitch: pitchAuto,
+    roll: 0,
+    q: quatFromEuler(0, pitchAuto, 0),
+    whole: 1,
+    stage: 0,
+  };
   const cam: Cam = camRaw ?? whole;
 
-  /* ---------------------------------------------------------------- posizioni nel mondo */
-  const planetWorld = (id: PlanetId, d: Date = date, mode: SolarScale = dist) => {
+  /* ---------------------------------------------------------------- posizioni nel mondo (v37: 3D reali o appiattite) */
+  const planetWorld = (id: PlanetId, d: Date = date, mode: SolarScale = dist, flatMode: boolean = flatOrbits) => {
     const s = helioState(PLANET_BY_ID[id].body, d);
-    return polarToWorld(s.lonDeg, scaleRadius(s.rAu, mode));
+    return helioToWorld(s, mode, flatMode);
   };
-  const focusWorld = (id: FocusTarget, d: Date = date, mode: SolarScale = dist) => (id === "sun" ? { X: 0, Z: 0 } : planetWorld(id, d, mode));
+  const focusWorld = (id: FocusTarget, d: Date = date, mode: SolarScale = dist, flatMode: boolean = flatOrbits) =>
+    id === "sun" ? { X: 0, Y: 0, Z: 0 } : planetWorld(id, d, mode, flatMode);
   const focusW = focus && !flying ? focusWorld(focus) : null;
   const pitch = cam.pitch;
   const yaw = cam.yaw;
@@ -394,30 +409,32 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     cx: lerp(lerp(freeCx + cam.whole * fit.dx, freeCard.x0 + fwC / 2, kC), size.w / 2, cam.stage),
     cy: lerp(lerp(freeCy + cam.whole * fit.dy, freeCard.y0 + fhC / 2, kC), size.h / 2, cam.stage),
     Rx: focal / D,
-    Ry: Math.max(1e-9, (focal / D) * Math.sin((Math.max(5, pitch) * Math.PI) / 180)),
+    Ry: Math.max(1e-9, (focal / D) * Math.sin((Math.max(5, Math.abs(pitch)) * Math.PI) / 180)),
     k: 1,
     panX: 0,
     panY: 0,
     yaw,
     pitch,
     roll: cam.roll,
+    q: camQuat(cam),
     dist: D,
     tx: focusW?.X ?? cam.tx,
+    ty: focusW?.Y ?? cam.ty ?? 0,
     tz: focusW?.Z ?? cam.tz,
   };
   const viewRef = useRef(view);
   viewRef.current = view;
   const camRef = useRef(cam);
-  camRef.current = { ...cam, tx: view.tx ?? 0, tz: view.tz ?? 0 };
-  /** Proiezione con fattore di prospettiva. */
-  const proj = (lonDeg: number, f: number) => {
-    const w = polarToWorld(lonDeg, f);
-    return project3(w.X, 0, w.Z, view);
+  camRef.current = { ...cam, tx: view.tx ?? 0, ty: view.ty ?? 0, tz: view.tz ?? 0, q: view.q };
+  /** Proiezione 3D con fattore di prospettiva. */
+  const proj = (lonDeg: number, f: number, latDeg = 0) => {
+    const w = polarToWorld3(lonDeg, latDeg, f, flatOrbits);
+    return project3(w.X, w.Y, w.Z, view);
   };
   /** Profondità vera davanti alla camera (project3 la limita a un minimo positivo). */
   const depthOf = (X: number, Y: number, Z: number) => {
-    const { back } = cameraBasis(view.yaw ?? 0, view.pitch ?? 90, view.roll ?? 0);
-    return D - ((X - (view.tx ?? 0)) * back[0] + Y * back[1] + (Z - (view.tz ?? 0)) * back[2]);
+    const { back } = viewBasis(view);
+    return D - ((X - (view.tx ?? 0)) * back[0] + (Y - (view.ty ?? 0)) * back[1] + (Z - (view.tz ?? 0)) * back[2]);
   };
   /** Raggio in pixel di una sfera (unità f) al punto del mondo. */
   const pxRadius = (X: number, Y: number, Z: number, r: number) => {
@@ -491,7 +508,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       const dYaw = autoOrbitDelta(dt, true, reduced);
       if (dYaw > 0) {
         const cur = camRef.current;
-        const next = { ...cur, yaw: (cur.yaw + dYaw) % 360 };
+        const next = orbitCam(cur, dYaw, 0);
         camRef.current = next;
         setCam(next);
       }
@@ -510,7 +527,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     if (id === "sun") {
       const ext = bodyRadiusF(SUN.radiusKm, mode) * 1.18;
       const d = distForExtent(ext, focal, Math.max(120, room), 0.34);
-      return { tx: 0, tz: 0, dist: Math.max(bodyRadiusF(SUN.radiusKm, mode) * 1.55, d), yaw: camRef.current.yaw, pitch: clampPitch(22), roll: 0, whole: 0, stage: 0 };
+      const ySun = camRef.current.yaw;
+      return { tx: 0, ty: 0, tz: 0, dist: Math.max(bodyRadiusF(SUN.radiusKm, mode) * 1.55, d), yaw: ySun, pitch: 22, roll: 0, q: quatFromEuler(ySun, 22, 0), whole: 0, stage: 0 };
     }
     const w = planetWorld(id, date, mode);
     const b = BODIES[id];
@@ -538,22 +556,24 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     }
     const bl = Math.hypot(bx, by, bz) || 1;
     const yawT = (Math.atan2(bx / bl, bz / bl) * 180) / Math.PI;
-    const pitchT = clampPitch(Math.max(12, (Math.asin(by / bl) * 180) / Math.PI));
-    return { tx: w.X, tz: w.Z, dist: d, yaw: yawT, pitch: pitchT, roll: 0, whole: 0, stage: 0 };
+    const pitchT = Math.min(82, Math.max(12, (Math.asin(by / bl) * 180) / Math.PI));
+    return { tx: w.X, ty: w.Y, tz: w.Z, dist: d, yaw: yawT, pitch: pitchT, roll: 0, q: quatFromEuler(yawT, pitchT, 0), whole: 0, stage: 0 };
   };
   const flyTo = (id: FocusTarget) => fly(camFor(id), T_FLY, id);
   const camForMoon = (id: MoonId): Cam => {
     const m = MOON_BY_ID[id];
     const pw = planetWorld(m.parent, date, dist);
-    const off = moonOffset(m, date.getTime(), dist);
+    const off = moonOffset(m, date.getTime(), dist, flatOrbits);
     const mx = pw.X + off[0];
+    const my = pw.Y + off[1];
     const mz = pw.Z + off[2];
     const room = fwC > 2 && fhC > 2 ? Math.min(fwC, fhC) : Math.min(fw, fh);
-    const ext = Math.max(bodyRadiusF(m.radiusKm, dist) * 3.5, Math.hypot(off[0], off[2]) * 0.42);
+    const ext = Math.max(bodyRadiusF(m.radiusKm, dist) * 3.5, Math.hypot(off[0], off[1], off[2]) * 0.42);
     const curD = camRef.current.dist;
     const targetD = Math.min(curD, distForExtent(ext, focal, Math.max(90, room), 0.36));
     const minMoonD = bodyRadiusF(m.radiusKm, dist) * 3.0;
-    return { tx: mx, tz: mz, dist: Math.max(minMoonD, targetD), yaw: camRef.current.yaw, pitch: camRef.current.pitch, roll: 0, whole: 0, stage: 0 };
+    const qCur = camQuat(camRef.current);
+    return { tx: mx, ty: my, tz: mz, dist: Math.max(minMoonD, targetD), yaw: camRef.current.yaw, pitch: camRef.current.pitch, roll: camRef.current.roll, q: qCur, whole: 0, stage: 0 };
   };
   const flyToMoon = (id: MoonId) => fly(camForMoon(id), Math.min(T_FLY, 950), null);
   const flyWhole = () => fly({ ...whole, yaw: 0 }, T_FLY, null, () => setCam(null));
@@ -633,7 +653,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     if (focus && camRaw) {
       const k = bodyRadiusF(1, dist) / bodyRadiusF(1, was);
       const w = focusWorld(focus);
-      setCam({ ...camRaw, dist: camRaw.dist * k, tx: w.X, tz: w.Z });
+      setCam({ ...camRaw, dist: camRaw.dist * k, tx: w.X, ty: w.Y, tz: w.Z });
     } else {
       setCam(null);
       setFocus(null);
@@ -680,6 +700,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         dMax,
         pitchMin: PITCH_MIN,
         pitchMax: PITCH_MAX,
+        freeOrbit: true,
         lambda: 11,
       });
       velRef.current = nextVel;
@@ -703,34 +724,36 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const earth = helioState(Body.Earth, date);
   const mr = compact ? 0.78 : 1;
   const sun = proj(0, 0);
-  const earthXY = projectPolar(earth.lonDeg, scaleRadius(earth.rAu, dist), view);
+  const earthW = helioToWorld(earth, dist, flatOrbits);
+  const earthXY = project3(earthW.X, earthW.Y, earthW.Z, view);
 
   type Mk = { id: string; x: number; y: number; r: number; label: string; prio: number; kind: "planet" | "mission"; selected: boolean; off?: boolean; dim?: boolean };
   const zoomFactor = whole.dist / Math.max(1e-6, cam.dist);
   const markers: Mk[] = [];
-  const planetPos = new Map<string, { x: number; y: number; r: number; X: number; Z: number; rPx: number; front: boolean }>();
+  const planetPos = new Map<string, { x: number; y: number; r: number; X: number; Y: number; Z: number; rPx: number; front: boolean }>();
   for (const p of PLANETS) {
     const s = helioState(p.body, date);
-    const f = scaleRadius(s.rAu, dist);
-    const xy = proj(s.lonDeg, f);
-    const w = polarToWorld(s.lonDeg, f);
-    // Raggio visto: quello vero in scala (almeno 3 px, il puntino).
-    const rPx = pxRadius(w.X, 0, w.Z, bodyRadiusF(BODIES[p.id].radiusKm, dist));
-    const front = depthOf(w.X, 0, w.Z) > D * 0.02 && rPx < 5000;
-    const r = Math.max(3 * mr, Math.min(rPx, 4000));
-    planetPos.set(p.id, { x: xy.x, y: xy.y, r, X: w.X, Z: w.Z, rPx, front });
+    const w = helioToWorld(s, dist, flatOrbits);
+    const xy = project3(w.X, w.Y, w.Z, view);
+    // Raggio visto: quello vero in scala (almeno 3-4,5 px, il puntino cliccabile anche in Scala reale 1:1).
+    const rPx = pxRadius(w.X, w.Y, w.Z, bodyRadiusF(BODIES[p.id].radiusKm, dist));
+    const front = depthOf(w.X, w.Y, w.Z) > D * 0.02 && rPx < 5000;
+    const minDotR = (dist === "real" ? 4.5 : 3) * mr;
+    const r = Math.max(minDotR, Math.min(rPx, 4000));
+    planetPos.set(p.id, { x: xy.x, y: xy.y, r, X: w.X, Y: w.Y, Z: w.Z, rPx, front });
     const selected = sel?.kind === "planet" && sel.id === p.id;
     if (front) markers.push({ id: "p-" + p.id, x: xy.x, y: xy.y, r, label: p.name, prio: selected ? 130 : 60 - p.order, kind: "planet", selected });
   }
 
-  // Sonde: da tabella Horizons (posizione eliocentrica) o L1/L2 calcolati.
+  // Sonde: da tabella Horizons (posizione eliocentrica 3D) o L1/L2 calcolati.
   const probeRows: { probe: Probe; x: number; y: number; off: boolean; distAu: number; rAu: number; source: string }[] = [];
   if (layers.probes) {
     for (const pr of PROBES.filter((p) => p.kind === "ephemeris")) {
       const st = probeState(pr.id, date);
       if (!st) continue;
       const dr = drawRadius(st.rAu, dist);
-      const xy = projectPolar(st.lonDeg, dr.f, view);
+      const pw = polarToWorld3(st.lonDeg, st.latDeg, dr.f, flatOrbits);
+      const xy = project3(pw.X, pw.Y, pw.Z, view);
       probeRows.push({ probe: pr, x: xy.x, y: xy.y, off: dr.offScale, distAu: distanceFromEarthAu(st, date), rAu: st.rAu, source: st.source });
     }
   }
@@ -815,7 +838,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const selSun = sel?.kind === "sun";
   if (sunFront) items.push({ id: "sun", x: sun.x, y: sun.y, r: Math.min(sunR * 1.35, 400), w: cw(4, true) + 4, h: fs + 5, prio: selSun ? 135 : 70 });
   // Tratti delle orbite e della fascia, proiettati: le etichette li evitano.
-  const lines: { x: number; y: number }[][] = flying ? [] : paths.map((path) => path.map((q) => projectPolar(q.lonDeg, scaleRadius(q.rAu, dist), view)));
+  const lines: { x: number; y: number }[][] = flying ? [] : paths.map((path) => path.map((q) => proj(q.lonDeg, scaleRadius(q.rAu, dist), q.latDeg)));
   if (!flying) lines.push(Array.from({ length: 73 }, (_, i) => projectPolar(i * 5, scaleRadius(2.7, dist), view)));
   const area: LabelBox = size.w > 0 ? { x: 4, y: 4, w: size.w - 8, h: size.h - 8 } : { x: free.x0 + 2, y: free.y0 + 2, w: Math.max(0, fw - 4), h: Math.max(0, fh - 4) };
   // In volo le etichette si nascondono (si ricalcolano all'arrivo): niente lavoro a ogni fotogramma.
@@ -876,7 +899,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       lastDragRef.current = { t: performance.now(), dx, dy, pan: isPan };
       // trascinare ruota la camera attorno al punto inquadrato; con Maiusc o tasto destro/centrale si sposta la vista
       if (isPan) panBy(dx, dy);
-      else setCam({ ...camRef.current, yaw: camRef.current.yaw - dx * 0.35, pitch: clampPitch(camRef.current.pitch + dy * 0.3) });
+      else commitCam(orbitCam(camRef.current, -dx * 0.35, dy * 0.3));
     } else if (pointers.current.size === 2 && gesture.current && sr) {
       pointers.current.set(e.pointerId, cur);
       const [a, b] = [...pointers.current.values()];
@@ -916,15 +939,13 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       if (performance.now() - ld.t < 75 && Math.hypot(ld.dx, ld.dy) > 1.5) {
         if (ld.pan) {
           const c = camRef.current;
-          const { right, up } = cameraBasis(c.yaw, c.pitch, c.roll);
-          const fwd = [up[0], 0, up[2]];
-          const fl = Math.hypot(fwd[0], fwd[2]) || 1;
+          const { right, up } = camBasis(c);
           const s = (c.dist / focal) * 28;
-          const kk = 1 / Math.max(0.2, Math.sin((Math.max(8, c.pitch) * Math.PI) / 180));
           velRef.current = {
             ...velRef.current,
-            dTx: -(right[0] * ld.dx - (fwd[0] / fl) * ld.dy * kk) * s,
-            dTz: -(right[2] * ld.dx - (fwd[2] / fl) * ld.dy * kk) * s,
+            dTx: -(right[0] * ld.dx - up[0] * ld.dy) * s,
+            dTy: -(right[1] * ld.dx - up[1] * ld.dy) * s,
+            dTz: -(right[2] * ld.dx - up[2] * ld.dy) * s,
           };
           startDamping();
         } else {
@@ -989,8 +1010,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
     }
     const pq = planetPos.get(m.parent);
     if (!pq || !pq.front) continue;
-    const off = moonOffset(m, date.getTime(), dist);
-    const mx = pq.X + off[0], my = off[1], mz = pq.Z + off[2];
+    const off = moonOffset(m, date.getTime(), dist, flatOrbits);
+    const mx = pq.X + off[0], my = pq.Y + off[1], mz = pq.Z + off[2];
     if (depthOf(mx, my, mz) <= D * 0.02) continue;
     const mp = project3(mx, my, mz, view);
     const mrPx = pxRadius(mx, my, mz, bodyRadiusF(m.radiusKm, dist));
@@ -1205,10 +1226,10 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   };
 
   /* ---------------------------------------------------------------- disegno */
-  const orbitD = (path: { lonDeg: number; rAu: number }[]) =>
+  const orbitD = (path: { lonDeg: number; latDeg?: number; rAu: number }[]) =>
     path
       .map((q, i) => {
-        const xy = projectPolar(q.lonDeg, scaleRadius(q.rAu, dist), view);
+        const xy = proj(q.lonDeg, scaleRadius(q.rAu, dist), q.latDeg ?? 0);
         return (i === 0 ? "M" : "L") + xy.x.toFixed(1) + " " + xy.y.toFixed(1);
       })
       .join("");
@@ -1281,16 +1302,17 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       dateMs: date.getTime(),
       planets: PLANETS.map((p) => {
         const q = planetPos.get(p.id)!;
-        return { id: p.id, X: q.X, Z: q.Z, selected: selPlanet?.id === p.id };
+        return { id: p.id, X: q.X, Y: q.Y, Z: q.Z, selected: selPlanet?.id === p.id };
       }),
       orbits: PLANETS.map((p, i) => ({
         id: p.id,
         earth: p.id === "terra",
         selected: selPlanet?.id === p.id,
-        pts: paths[i].slice(0, -1).map((q) => polarToWorld(q.lonDeg, scaleRadius(q.rAu, dist))),
+        pts: paths[i].slice(0, -1).map((q) => polarToWorld3(q.lonDeg, q.latDeg, scaleRadius(q.rAu, dist), flatOrbits)),
       })),
+      flat: flatOrbits,
       belt: { r0: scaleRadius(2.2, dist), r1: scaleRadius(3.2, dist) },
-      geoKey: dist + "|" + dayKey,
+      geoKey: dist + "|" + (flatOrbits ? "flat" : "3d") + "|" + dayKey,
       freeze: phase === "enter" && !opaque,
       light,
     });
@@ -1310,6 +1332,8 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       focus: () => focus,
       stats: () => glRef.current?.stats() ?? null,
       planet: (id: PlanetId) => planetPos.get(id) ?? null,
+      flat: () => flatOrbits,
+      basis: () => viewBasis(viewRef.current),
     };
   });
 
@@ -1317,7 +1341,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   let axis: { x1: number; y1: number; x2: number; y2: number } | null = null;
   if (selPole && selXY && selXY.r < 140) {
     const rr = bodyRadiusF(BODIES[selPlanet!.id].radiusKm, dist);
-    const q = project3(selXY.X + selPole[0] * rr, selPole[1] * rr, selXY.Z + selPole[2] * rr, view);
+    const q = project3(selXY.X + selPole[0] * rr, selXY.Y + selPole[1] * rr, selXY.Z + selPole[2] * rr, view);
     let vx = q.x - selXY.x, vy = q.y - selXY.y;
     const l = Math.hypot(vx, vy);
     if (l < 1e-6) { vx = 0; vy = -1; } else { vx /= l; vy /= l; }
@@ -1331,7 +1355,14 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
   const safeY1 = Math.max(safeY0 + 40, Math.min(size.h - 4, anchor.y1));
   const capLeft = Math.max(12, safeX0 + 12);
   const capRoom = Math.round(safeX1 - 8 - zoomW - 12 - capLeft);
-  const caption = dist === "log" ? "Distanze non in scala · dimensioni in scala" : "Scala reale · distanze e dimensioni vere";
+  const caption =
+    dist === "log"
+      ? flatOrbits
+        ? "Distanze non in scala · orbite appiattite"
+        : "Distanze non in scala · orbite 3D reali"
+      : flatOrbits
+        ? "Scala reale 1:1 · orbite appiattite"
+        : "Scala reale 1:1 · orbite 3D reali";
   const low = size.h > 0 && size.h <= 500;
 
   /** Comandi a icona (finestre basse e telefono verticale). */
@@ -1359,11 +1390,22 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         className={dist === "real" ? "et-sol-zbtn et-sol-real1 is-on" : "et-sol-zbtn et-sol-real1"}
         aria-pressed={dist === "real"}
         aria-label="Scala reale"
-        title={dist === "real" ? "Scala reale: distanze e dimensioni vere" : "Scala reale (ora: distanze compresse, dimensioni in scala)"}
+        title={dist === "real" ? "Scala reale 1:1: distanze e dimensioni vere" : "Scala reale 1:1 (ora: distanze compresse, dimensioni in scala)"}
         onClick={() => onDist?.(dist === "real" ? "log" : "real")}
         data-testid="sol-real"
       >
         1:1
+      </button>
+      <button
+        type="button"
+        className={flatOrbits ? "et-sol-zbtn et-sol-real1 is-on" : "et-sol-zbtn et-sol-real1"}
+        aria-pressed={flatOrbits}
+        aria-label="Appiattito"
+        title={flatOrbits ? "Orbite appiattite sul piano eclittico (clicca per inclinazioni 3D reali)" : "Appiattito: proietta le orbite sul piano eclittico (ora: 3D reali)"}
+        onClick={() => setFlatOrbits((v) => !v)}
+        data-testid="sol-flat"
+      >
+        2D
       </button>
       <button type="button" className="et-sol-zbtn" aria-label="Avvicina" onClick={() => zoomCentre(1.4)}>
         <Plus />
@@ -1384,6 +1426,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
       ref={stageRef}
       style={{ opacity: opaque ? 1 : 0, transition: reduced ? "none" : "opacity " + T_FADE + "ms ease" }}
       data-scale={dist}
+      data-flat={flatOrbits ? "1" : "0"}
       data-missions={missions}
       data-gl={gl}
       data-auto-orbit={autoOrbit ? "1" : "0"}
@@ -1620,7 +1663,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
         <div
           className="et-sol-col"
           ref={colRef}
-          style={{ left: Math.max(8, safeX0 + 8), top: Math.max(8, safeY0 + 4), maxHeight: Math.max(80, safeY1 - safeY0 - 8) }}
+          style={{ left: Math.max(8, safeX0 + 8), top: Math.max(52, safeY0 + 4), maxHeight: Math.max(120, safeY1 - Math.max(52, safeY0 + 4) - 24) }}
           data-testid="sol-controls"
         >
           {iconBtns}
@@ -1668,9 +1711,19 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
           <div className="et-sol-zoom" style={{ right: Math.max(8, size.w - safeX1 + 8), top: Math.max(8, safeY1 - strip + 4) }}>
             <button
               type="button"
+              className={flatOrbits ? "et-sol-zbtn et-sol-real is-on" : "et-sol-zbtn et-sol-real"}
+              aria-pressed={flatOrbits}
+              title={flatOrbits ? "Orbite appiattite sul piano eclittico (clicca per inclinazioni 3D reali)" : "Appiattisci le orbite sul piano eclittico (ora: inclinazioni 3D reali)"}
+              onClick={() => setFlatOrbits((v) => !v)}
+              data-testid="sol-flat"
+            >
+              Appiattito
+            </button>
+            <button
+              type="button"
               className={dist === "real" ? "et-sol-zbtn et-sol-real is-on" : "et-sol-zbtn et-sol-real"}
               aria-pressed={dist === "real"}
-              title={dist === "real" ? "Scala reale: distanze e dimensioni vere" : "Distanze compresse, dimensioni in scala"}
+              title={dist === "real" ? "Scala reale 1:1: distanze e dimensioni vere" : "Distanze compresse, dimensioni in scala"}
               onClick={() => onDist?.(dist === "real" ? "log" : "real")}
               data-testid="sol-real"
             >
@@ -1698,7 +1751,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
               : { left: anchor.x0 + 60, top: anchor.y0 + 4, maxWidth: Math.max(120, size.w - anchor.x0 - 60 - 220) }
           }
         >
-          {dist === "log" ? "Distanze non in scala · dimensioni in scala" : "Scala reale"}
+          {dist === "log" ? (flatOrbits ? "Non in scala · appiattito" : "Non in scala · 3D reali") : flatOrbits ? "Scala reale 1:1 · appiattito" : "Scala reale 1:1 · 3D reali"}
         </div>
       ) : null}
       {listOpen ? (

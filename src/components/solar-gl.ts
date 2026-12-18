@@ -13,7 +13,7 @@
  */
 import * as THREE from "three";
 import { SiderealTime } from "astronomy-engine";
-import { CAM_DIST, cameraBasis, type SolarScale, type SolarView } from "@/earth/solar";
+import { CAM_DIST, viewBasis, type SolarScale, type SolarView } from "@/earth/solar";
 import {
   BODIES,
   ECLIPTIC_OBLIQUITY,
@@ -22,6 +22,7 @@ import {
   bodyRadiusF,
   moonOffset,
   moonOrbitF,
+  moonPole,
   poleWorld,
   equatorBasis,
   type BodyPhys,
@@ -38,7 +39,7 @@ const EARTH_TEX = {
 /** Rotazioni e lune accelerate: un'ora simulata al secondo. */
 export const SPIN_ACCEL = 3600;
 
-export type GlPlanet = { id: PlanetId; X: number; Z: number; selected: boolean };
+export type GlPlanet = { id: PlanetId; X: number; Y: number; Z: number; selected: boolean };
 export type GlFrame = {
   w: number;
   h: number;
@@ -47,8 +48,10 @@ export type GlFrame = {
   /** Data simulata (ms): posizioni, rotazione della Terra e lune. */
   dateMs: number;
   planets: GlPlanet[];
-  /** Orbite in coordinate del mondo (unità f), chiave = id del pianeta. */
-  orbits: { id: string; pts: { X: number; Z: number }[]; earth: boolean; selected: boolean }[];
+  /** Orbite 3D in coordinate del mondo (unità f), chiave = id del pianeta. */
+  orbits: { id: string; pts: { X: number; Y: number; Z: number }[]; earth: boolean; selected: boolean }[];
+  /** v37 · true = orbite appiattite sul piano eclittico (Y = 0), false = inclinazioni reali 3D. */
+  flat: boolean;
   belt: { r0: number; r1: number };
   /** Chiave che cambia quando cambiano orbite e fascia (scala, giorno). */
   geoKey: string;
@@ -247,6 +250,7 @@ export class SolarGL {
   private world = new THREE.Group();
   private sun: BodyEntry;
   private glow: THREE.Sprite;
+  private sunLight: THREE.PointLight;
   private bodies = new Map<string, BodyEntry>();
   private moons: MoonEntry[] = [];
   private orbitGroup = new THREE.Group();
@@ -293,7 +297,8 @@ export class SolarGL {
     this.scene.add(this.world);
     this.world.add(this.orbitGroup);
     // Luce del Sole (serve solo alle nubi della Terra: i pianeti hanno uno shader che usa sunPos).
-    this.world.add(new THREE.PointLight(0xffffff, 2.4, 0, 0));
+    this.sunLight = new THREE.PointLight(0xffffff, 2.4, 0, 0);
+    this.world.add(this.sunLight);
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.04));
 
     // Stelle lontane: sempre dietro a tutto (niente profondità), attaccate alla camera.
@@ -330,11 +335,14 @@ export class SolarGL {
       const parent = this.bodies.get(m.parent)!;
       parent.group.add(mesh);
       parent.group.add(orbit);
-      // Piano dell'orbita: equatore del pianeta (la Luna: eclittica).
-      const pole = m.parent === "terra" ? ([0, 1, 0] as [number, number, number]) : poleWorld(BODIES[m.parent]);
-      const { e1, e2, pole: p } = equatorBasis(pole);
+      // Piano dell'orbita: 3D reale (Luna inclinata 5,145° sull'eclittica, altre sull'equatore del pianeta) e variante appiattita.
+      const mkBasis = (flatMode: boolean) => {
+        const { e1, e2, pole: p } = equatorBasis(moonPole(m, flatMode));
+        return new THREE.Matrix4().makeBasis(new THREE.Vector3(...e1), new THREE.Vector3(...p), new THREE.Vector3(...e2));
+      };
       orbit.matrixAutoUpdate = false;
-      orbit.userData.basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(...e1), new THREE.Vector3(...p), new THREE.Vector3(...e2));
+      orbit.userData.basis3d = mkBasis(false);
+      orbit.userData.basisFlat = mkBasis(true);
       this.moons.push({ id: m.id, parent: m.parent, mesh, mat, orbit, rF: 0, color: new THREE.Color(m.color), tex: false });
     }
 
@@ -671,7 +679,7 @@ export class SolarGL {
     }
     this.orbitLines.clear();
     for (const o of f.orbits) {
-      const g = new THREE.BufferGeometry().setFromPoints(o.pts.map((p) => new THREE.Vector3(p.X, 0, p.Z)));
+      const g = new THREE.BufferGeometry().setFromPoints(o.pts.map((p) => new THREE.Vector3(p.X, p.Y, p.Z)));
       const line = new THREE.LineLoop(g, new THREE.LineBasicMaterial({ color: o.earth ? 0x4f6f8f : 0x3a4a60, transparent: true, opacity: 0.95, depthWrite: false }));
       this.orbitGroup.add(line);
       this.orbitLines.set(o.id, line);
@@ -688,7 +696,8 @@ export class SolarGL {
     for (let i = 0; i < n; i += 1) {
       const a = rnd() * Math.PI * 2;
       const r = f.belt.r0 + (f.belt.r1 - f.belt.r0) * rnd();
-      pos.set([r * Math.cos(a), (rnd() - 0.5) * (f.mode === "log" ? 0.012 : 0.003), r * Math.sin(a)], i * 3);
+      const spreadY = f.flat ? 0 : (rnd() - 0.5) * (f.mode === "log" ? 0.015 : 0.004);
+      pos.set([r * Math.cos(a), spreadY, r * Math.sin(a)], i * 3);
     }
     const bg = new THREE.BufferGeometry();
     bg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
@@ -706,11 +715,12 @@ export class SolarGL {
     if (cur.x !== f.w || cur.y !== f.h) renderer.setSize(f.w, f.h, false);
     if (f.geoKey !== this.geoKey) this.rebuildGeometry(f);
 
-    // Camera identica a project3, con origine mobile: il punto inquadrato è l'origine della scena.
+    // Camera identica a project3, con origine mobile in float64: sottraiamo (tx, ty, tz) in double prima di passare a WebGL,
+    // evitando tremolii float32 e z-fighting anche in Scala reale 1:1 fino a Nettuno e alla Luna.
     const v = f.view;
     const D = v.dist ?? CAM_DIST;
-    const { right, up, back } = cameraBasis(v.yaw ?? 0, v.pitch ?? 90, v.roll ?? 0);
-    const tx = v.tx ?? 0, tz = v.tz ?? 0;
+    const { right, up, back } = viewBasis(v);
+    const tx = v.tx ?? 0, ty = v.ty ?? 0, tz = v.tz ?? 0;
     const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(...right), new THREE.Vector3(...up), new THREE.Vector3(...back));
     m.setPosition(D * back[0], D * back[1], D * back[2]);
     camera.matrixWorld.copy(m);
@@ -719,29 +729,32 @@ export class SolarGL {
     const F = v.k * v.Rx * D;
     const px = v.cx + v.panX;
     const py = v.cy + v.panY;
-    const near = D * 0.01;
-    const far = Math.max(60, D * 2000);
+    const near = Math.max(D * 0.015, 1e-9);
+    const far = D > 0.05 ? Math.max(60, D * 2000) : Math.min(Math.max(D * 8000, 0.05), near * 8e5);
     camera.projectionMatrix.makePerspective((-px / F) * near, ((f.w - px) / F) * near, (py / F) * near, (-(f.h - py) / F) * near, near, far);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-    this.world.position.set(-tx, 0, -tz);
-    this.sunPos.set(-tx, 0, -tz);
+    this.world.position.set(0, 0, 0);
+    this.orbitGroup.position.set(-tx, -ty, -tz);
+    this.sun.group.position.set(-tx, -ty, -tz);
+    this.glow.position.set(-tx, -ty, -tz);
+    this.sunLight.position.set(-tx, -ty, -tz);
+    this.sunPos.set(-tx, -ty, -tz);
     this.stars.position.copy(camera.position);
-    this.stars.scale.setScalar(far * 0.5);
+    this.stars.scale.setScalar(far * 0.45);
 
     /** Profondità e raggio in pixel di una sfera del mondo (coordinate assolute). */
-    const depth = (X: number, Y: number, Z: number) => D - ((X - tx) * back[0] + Y * back[1] + (Z - tz) * back[2]);
+    const depth = (X: number, Y: number, Z: number) => D - ((X - tx) * back[0] + (Y - ty) * back[1] + (Z - tz) * back[2]);
     const pxR = (X: number, Y: number, Z: number, r: number) => {
       const z = depth(X, Y, Z);
-      // dietro la camera: invisibile (0 px); molto vicino: grande ma finito
       return z <= 0 ? 0 : (r * F) / Math.max(z, r * 0.2);
     };
 
     const onScreen = (X: number, Y: number, Z: number, rp: number) => {
-      const dx = X - tx, dz = Z - tz;
-      const zc = D - (dx * back[0] + Y * back[1] + dz * back[2]);
+      const dx = X - tx, dy = Y - ty, dz = Z - tz;
+      const zc = D - (dx * back[0] + dy * back[1] + dz * back[2]);
       if (zc <= 0) return false;
-      const sx = px + (F * (dx * right[0] + Y * right[1] + dz * right[2])) / zc;
-      const sy = py - (F * (dx * up[0] + Y * up[1] + dz * up[2])) / zc;
+      const sx = px + (F * (dx * right[0] + dy * right[1] + dz * right[2])) / zc;
+      const sy = py - (F * (dx * up[0] + dy * up[1] + dz * up[2])) / zc;
       return sx > -rp && sx < f.w + rp && sy > -rp && sy < f.h + rp;
     };
     const dotPos = this.dots.geometry.attributes.position as THREE.BufferAttribute;
@@ -768,7 +781,7 @@ export class SolarGL {
     // bagliore: almeno 22 px, così il Sole si trova anche in scala reale
     const zs = Math.max(depth(0, 0, 0), D * 0.01);
     this.glow.scale.setScalar(Math.max(rSun * 6.4, (22 * zs) / F));
-    setDot(0, 0, 0, 7, new THREE.Color(0xffd27a), sunPx < 2.5 ? 1 : 0);
+    setDot(-tx, -ty, -tz, 8, new THREE.Color(0xffd27a), sunPx < 2.8 ? 1 : 0);
 
     const moonList: MoonScreen[] = [];
     for (const p of f.planets) {
@@ -776,16 +789,17 @@ export class SolarGL {
       const phys = e.phys!;
       const r = bodyRadiusF(phys.radiusKm, f.mode);
       e.rF = r;
-      e.group.position.set(p.X, 0, p.Z);
+      const rx = p.X - tx, ry = p.Y - ty, rz = p.Z - tz;
+      e.group.position.set(rx, ry, rz);
       e.mesh.scale.set(r, r * (1 - phys.flattening), r);
       if (e.atmo) e.atmo.scale.set(r * phys.atmosphere!.scale, r * (1 - phys.flattening) * phys.atmosphere!.scale, r * phys.atmosphere!.scale);
       for (const ring of e.rings) {
         ring.scale.setScalar(r);
         const u = (ring.material as THREE.ShaderMaterial).uniforms;
-        (u.centre.value as THREE.Vector3).set(p.X - tx, 0, p.Z - tz);
+        (u.centre.value as THREE.Vector3).set(rx, ry, rz);
         u.planetR.value = r;
       }
-      const rp = pxR(p.X, 0, p.Z, r);
+      const rp = pxR(p.X, p.Y, p.Z, r);
       e.mesh.visible = rp > 0.7;
       if (e.atmo) e.atmo.visible = rp > 5;
       for (const ring of e.rings) ring.visible = rp > 0.5;
@@ -794,7 +808,7 @@ export class SolarGL {
       if (e.atmo) e.atmo.geometry = geo;
       if (e.clouds) e.clouds.geometry = geo;
       // texture solo per i corpi abbastanza grandi e dentro lo schermo (caricamento pigro)
-      if ((rp > 3 && onScreen(p.X, 0, p.Z, rp)) || p.selected) this.loadBodyTexture(e, !f.light && rp > 200);
+      if ((rp > 3 && onScreen(p.X, p.Y, p.Z, rp)) || p.selected) this.loadBodyTexture(e, !f.light && rp > 200);
       if (rp > 6) anim = true;
 
       // Rotazione propria (accelerata). Terra: orientamento reale dal tempo siderale (come il globo).
@@ -809,35 +823,36 @@ export class SolarGL {
         e.mesh.rotation.set(0, ((this.spinT / 3_600_000 / phys.rotationH) % 1) * Math.PI * 2, 0);
       }
       const col = p.selected ? new THREE.Color(0x3ddc97) : e.color;
-      setDot(p.X, 0, p.Z, p.selected ? 6 : 4.2, col, rp < 1.6 ? 1 : rp < 3 ? (3 - rp) / 1.4 : 0);
+      const dotSz = p.selected ? 7.5 : f.mode === "real" ? 5.5 : 4.2;
+      setDot(rx, ry, rz, dotSz, col, rp < 1.8 ? 1 : rp < 3.4 ? (3.4 - rp) / 1.6 : 0);
 
       // Lune del pianeta (centro del pianeta sullo schermo: una luna dietro il disco non ha etichetta)
-      const pdx = p.X - tx, pdz = p.Z - tz;
-      const pz = D - (pdx * back[0] + pdz * back[2]);
-      const psx = px + (F * (pdx * right[0] + pdz * right[2])) / Math.max(pz, 1e-12);
-      const psy = py - (F * (pdx * up[0] + pdz * up[2])) / Math.max(pz, 1e-12);
+      const pz = D - (rx * back[0] + ry * back[1] + rz * back[2]);
+      const psx = px + (F * (rx * right[0] + ry * right[1] + rz * right[2])) / Math.max(pz, 1e-12);
+      const psy = py - (F * (rx * up[0] + ry * up[1] + rz * up[2])) / Math.max(pz, 1e-12);
       for (const mo of this.moons) {
         if (mo.parent !== p.id) continue;
         const def = MOONS.find((q) => q.id === mo.id)!;
         const mr = bodyRadiusF(def.radiusKm, f.mode);
         mo.rF = mr;
-        const off = moonOffset(def, this.spinT, f.mode);
+        const off = moonOffset(def, this.spinT, f.mode, f.flat);
         mo.mesh.position.set(off[0], off[1], off[2]);
         mo.mesh.scale.setScalar(mr);
         const orbitR = moonOrbitF(def, f.mode);
-        const orbitPx = pxR(p.X, 0, p.Z, orbitR);
+        const orbitPx = pxR(p.X, p.Y, p.Z, orbitR);
         const sys = orbitPx > 26;
-        const mpx = pxR(p.X + off[0], off[1], p.Z + off[2], mr);
+        const mpx = pxR(p.X + off[0], p.Y + off[1], p.Z + off[2], mr);
         mo.mesh.visible = sys && mpx > 0.5;
         mo.mesh.geometry = mpx > 90 ? this.sphereHi : this.sphereLo;
-        if (sys && mpx > 2 && onScreen(p.X + off[0], off[1], p.Z + off[2], mpx)) this.loadMoonTexture(mo, f.light);
-        mo.orbit.matrix.copy((mo.orbit.userData.basis as THREE.Matrix4).clone().multiply(new THREE.Matrix4().makeScale(orbitR, orbitR, orbitR)));
+        if (sys && mpx > 2 && onScreen(p.X + off[0], p.Y + off[1], p.Z + off[2], mpx)) this.loadMoonTexture(mo, f.light);
+        const bMat = (f.flat ? mo.orbit.userData.basisFlat : mo.orbit.userData.basis3d) as THREE.Matrix4;
+        mo.orbit.matrix.copy(bMat.clone().multiply(new THREE.Matrix4().makeScale(orbitR, orbitR, orbitR)));
         mo.orbit.visible = sys;
         (mo.orbit.material as THREE.LineBasicMaterial).opacity = Math.max(0, Math.min(0.45, (orbitPx - 26) / 60));
         if (sys) anim = true;
-        setDot(p.X + off[0], off[1], p.Z + off[2], 3, mo.color, sys && mpx < 1.6 ? Math.min(1, (orbitPx - 26) / 30) : 0);
+        setDot(rx + off[0], ry + off[1], rz + off[2], 3.4, mo.color, sys && mpx < 1.8 ? Math.min(1, (orbitPx - 26) / 30) : 0);
         // posizione sullo schermo per le etichette delle lune
-        const X = p.X + off[0] - tx, Y = off[1], Z = p.Z + off[2] - tz;
+        const X = rx + off[0], Y = ry + off[1], Z = rz + off[2];
         const xc = X * right[0] + Y * right[1] + Z * right[2];
         const yc = X * up[0] + Y * up[1] + Z * up[2];
         const zc = D - (X * back[0] + Y * back[1] + Z * back[2]);

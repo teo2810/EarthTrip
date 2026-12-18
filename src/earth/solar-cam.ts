@@ -1,16 +1,55 @@
 /**
- * v32 · Camera del Sistema solare: stato, voli e transizione Terra ⇄ Sistema solare. Logica pura (testata).
- *
- * La camera guarda un punto (tx, tz sul piano dell'eclittica) da distanza «dist» (unità f, Nettuno = 1) con yaw, pitch
- * e roll in gradi; la lunghezza focale in pixel resta fissa, quindi lo zoom è un vero avvicinamento (dolly).
- * «whole» (0…1) pesa lo scostamento dell'inquadratura intera, «stage» (0…1) porta il centro dello schermo al centro
- * della scena (all'inizio della transizione il globo è centrato sulla scena intera, non sull'area libera).
+ * v32/v37 · Camera del Sistema solare: stato 3D, orientamento a quaternione 360°, voli SLERP e transizione Terra ⇄ Sistema solare.
+ * Logica pura (testata).
  */
-import { cameraBasis } from "./solar.ts";
+import {
+  basisFromQuat,
+  cameraBasis,
+  eulerFromQuat,
+  orbitQuat,
+  quatFromEuler,
+  slerpQuat,
+  type Basis3,
+  type Quat,
+} from "./solar.ts";
 
-export type Cam = { tx: number; tz: number; dist: number; yaw: number; pitch: number; roll: number; whole: number; stage: number };
+export type Cam = {
+  tx: number;
+  /** v37 · quota eclittica del target (0 sul piano eclittico). */
+  ty?: number;
+  tz: number;
+  dist: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  /** v37 · orientamento come quaternione unitario [x, y, z, w] per rotazione 360° libera senza gimbal lock. */
+  q?: Quat;
+  whole: number;
+  stage: number;
+};
 
 export type Flight = { from: Cam; to: Cam; start: number; ms: number; /** Distanza intermedia (arco) o null = interpolazione diretta. */ mid: number | null };
+
+/** Quaternione effettivo della camera (deriva da yaw/pitch/roll se q non è presente). */
+export function camQuat(c: Pick<Cam, "yaw" | "pitch" | "roll" | "q">): Quat {
+  return c.q ?? quatFromEuler(c.yaw, c.pitch, c.roll);
+}
+
+/** Base ortonormale della camera (destra, alto, verso la camera). */
+export function camBasis(c: Pick<Cam, "yaw" | "pitch" | "roll" | "q">): Basis3 {
+  return basisFromQuat(camQuat(c));
+}
+
+/** Restituisce una copia di Cam con il quaternione aggiornato e yaw/pitch/roll sincronizzati. */
+export function withQuat(c: Cam, q: Quat): Cam {
+  const { yaw, pitch, roll } = eulerFromQuat(q);
+  return { ...c, q, yaw, pitch, roll };
+}
+
+/** v37 · Rotazione libera a 360° sugli assi locali della camera (passa sopra e sotto i poli senza gimbal lock). */
+export function orbitCam(c: Cam, dYawDeg: number, dPitchDeg: number): Cam {
+  return withQuat(c, orbitQuat(camQuat(c), dYawDeg, dPitchDeg));
+}
 
 /** Easing lento all'inizio e alla fine (smootherstep). */
 export function ease(t: number): number {
@@ -30,7 +69,7 @@ export function lerpAngle(a: number, b: number, t: number): number {
  * (arco), così il passaggio resta leggibile; altrimenti la distanza varia in modo monotono (logaritmico).
  */
 export function makeFlight(from: Cam, to: Cam, ms: number, start: number): Flight {
-  const span = Math.hypot(to.tx - from.tx, to.tz - from.tz);
+  const span = Math.hypot(to.tx - from.tx, (to.ty ?? 0) - (from.ty ?? 0), to.tz - from.tz);
   const need = span * 1.6;
   const mid = need > Math.max(from.dist, to.dist) * 1.05 ? need : null;
   return { from, to, start, ms, mid };
@@ -50,20 +89,24 @@ export function flightAt(f: Flight, now: number): { cam: Cam; t: number } {
     w = e;
   } else {
     dist = Math.exp(lerp(lA, lB, e));
-    // Il punto inquadrato segue la distanza (in lineare): allontanandosi dalla Terra la si tiene al centro finché la
-    // camera è vicina, avvicinandosi a un pianeta lo si centra prima di scendere. Distanze uguali: tempo puro.
     w = Math.abs(B.dist - A.dist) > 1e-9 * Math.max(A.dist, B.dist) ? (dist - A.dist) / (B.dist - A.dist) : e;
   }
   w = Math.min(1, Math.max(0, w));
+  const q = slerpQuat(camQuat(A), camQuat(B), e);
+  const eu = eulerFromQuat(q);
+  // Se entrambi gli estremi usano Euler senza q (es. test storici con pitch/yaw semplici), mantieni la continuità di yaw/pitch.
+  const useQuat = Boolean(A.q || B.q);
   return {
     t,
     cam: {
       tx: lerp(A.tx, B.tx, w),
+      ty: lerp(A.ty ?? 0, B.ty ?? 0, w),
       tz: lerp(A.tz, B.tz, w),
       dist,
-      yaw: lerpAngle(A.yaw, B.yaw, e),
-      pitch: lerp(A.pitch, B.pitch, e),
-      roll: lerpAngle(A.roll, B.roll, e),
+      yaw: useQuat ? eu.yaw : lerpAngle(A.yaw, B.yaw, e),
+      pitch: useQuat ? eu.pitch : lerp(A.pitch, B.pitch, e),
+      roll: useQuat ? eu.roll : lerpAngle(A.roll, B.roll, e),
+      q,
       whole: lerp(A.whole, B.whole, w),
       stage: lerp(A.stage, B.stage, w),
     },
@@ -95,7 +138,6 @@ const nrm = (a: V3): V3 => {
 export function globeToWorld(gmstHours: number, obliquityDeg: number) {
   const th = gmstHours * 15 * DEG, e = obliquityDeg * DEG;
   return (v: V3): V3 => {
-    // globo → ECEF → equatoriale di data (rotazione siderale) → eclittica → mondo (X, Y = polo eclittica, Z = −y)
     const X = v[0], Y = -v[2], Z = v[1];
     const xq = X * Math.cos(th) - Y * Math.sin(th);
     const yq = X * Math.sin(th) + Y * Math.cos(th);
@@ -110,7 +152,13 @@ export function globeToWorld(gmstHours: number, obliquityDeg: number) {
  * Camera della scena che riproduce la vista del globo: stessa direzione di osservazione, stesso nord in alto (roll),
  * stessa grandezza apparente della Terra (focale della scena focalPx, raggio della Terra nella scena earthRF).
  */
-export function camFromGlobe(g: GlobeCam, toWorld: (v: V3) => V3, earth: { X: number; Z: number }, earthRF: number, focalPx: number): Cam {
+export function camFromGlobe(
+  g: GlobeCam,
+  toWorld: (v: V3) => V3,
+  earth: { X: number; Y?: number; Z: number },
+  earthRF: number,
+  focalPx: number,
+): Cam {
   const b = nrm(toWorld(nrm([g.px, g.py, g.pz])));
   const pitch = Math.asin(Math.max(-1, Math.min(1, b[1]))) / DEG;
   const yaw = Math.atan2(b[0], b[2]) / DEG;
@@ -119,10 +167,11 @@ export function camFromGlobe(g: GlobeCam, toWorld: (v: V3) => V3, earth: { X: nu
   const np = nrm([north[0] - b[0] * dot(north, b), north[1] - b[1] * dot(north, b), north[2] - b[2] * dot(north, b)]);
   const roll = Math.atan2(-dot(np, right as unknown as V3), dot(np, up as unknown as V3)) / DEG;
   const fg = g.height / 2 / Math.tan((g.fovDeg / 2) * DEG);
-  return { tx: earth.X, tz: earth.Z, dist: g.dist * earthRF * (focalPx / fg), yaw, pitch, roll, whole: 0, stage: 1 };
+  const q = quatFromEuler(yaw, pitch, roll);
+  return { tx: earth.X, ty: earth.Y ?? 0, tz: earth.Z, dist: g.dist * earthRF * (focalPx / fg), yaw, pitch, roll, q, whole: 0, stage: 1 };
 }
 
-/* ---------------------------------------------------------------- v33 · inerzia e smorzamento camera */
+/* ---------------------------------------------------------------- v33/v37 · inerzia e smorzamento camera */
 
 export type CamVel = {
   /** Velocità di rotazione yaw (gradi/s). */
@@ -131,18 +180,21 @@ export type CamVel = {
   dPitch: number;
   /** Velocità di zoom logaritmico d(ln dist)/dt (1/s). */
   dLogDist: number;
-  /** Velocità di spostamento tx, tz (unità f/s). */
+  /** Velocità di spostamento tx, ty, tz (unità f/s). */
   dTx: number;
+  dTy?: number;
   dTz: number;
 };
 
-export const ZERO_VEL: CamVel = { dYaw: 0, dPitch: 0, dLogDist: 0, dTx: 0, dTz: 0 };
+export const ZERO_VEL: CamVel = { dYaw: 0, dPitch: 0, dLogDist: 0, dTx: 0, dTy: 0, dTz: 0 };
 
 export type DampLimits = {
   dMin: number;
   dMax: number;
   pitchMin: number;
   pitchMax: number;
+  /** v37 · se true, orbita libera a 360° con quaternione (nessun blocco su pitchMin/pitchMax). */
+  freeOrbit?: boolean;
   /** Costante di decadimento esponenziale (1/s). Default 10 (~0,25 s). */
   lambda?: number;
 };
@@ -161,22 +213,32 @@ export function stepDamping(
   if (dt <= 0) return { cam, vel, active: false };
   const lambda = limits.lambda ?? 10;
   const decay = Math.exp(-lambda * dt);
-  // Integrale esatto di v0 * e^(-lambda t) su [0, dt]: v0 * (1 - decay) / lambda
   const k = (1 - decay) / lambda;
 
-  const nextYaw = cam.yaw + vel.dYaw * k;
-  const rawPitch = cam.pitch + vel.dPitch * k;
-  const nextPitch = Math.min(limits.pitchMax, Math.max(limits.pitchMin, rawPitch));
   const rawDist = cam.dist * Math.exp(vel.dLogDist * k);
   const nextDist = Math.min(limits.dMax, Math.max(limits.dMin, rawDist));
   const nextTx = cam.tx + vel.dTx * k;
+  const nextTy = (cam.ty ?? 0) + (vel.dTy ?? 0) * k;
   const nextTz = cam.tz + vel.dTz * k;
+
+  let nextCam: Cam;
+  let pitchHit = false;
+  if (limits.freeOrbit) {
+    nextCam = orbitCam({ ...cam, dist: nextDist, tx: nextTx, ty: nextTy, tz: nextTz }, vel.dYaw * k, vel.dPitch * k);
+  } else {
+    const nextYaw = cam.yaw + vel.dYaw * k;
+    const rawPitch = cam.pitch + vel.dPitch * k;
+    const nextPitch = Math.min(limits.pitchMax, Math.max(limits.pitchMin, rawPitch));
+    pitchHit = rawPitch !== nextPitch;
+    nextCam = { ...cam, yaw: nextYaw, pitch: nextPitch, dist: nextDist, tx: nextTx, ty: nextTy, tz: nextTz };
+  }
 
   const nextVel: CamVel = {
     dYaw: Math.abs(vel.dYaw * decay) < 0.08 ? 0 : vel.dYaw * decay,
-    dPitch: rawPitch !== nextPitch || Math.abs(vel.dPitch * decay) < 0.08 ? 0 : vel.dPitch * decay,
+    dPitch: pitchHit || Math.abs(vel.dPitch * decay) < 0.08 ? 0 : vel.dPitch * decay,
     dLogDist: rawDist !== nextDist || Math.abs(vel.dLogDist * decay) < 0.004 ? 0 : vel.dLogDist * decay,
     dTx: Math.abs(vel.dTx * decay) < 1e-5 ? 0 : vel.dTx * decay,
+    dTy: Math.abs((vel.dTy ?? 0) * decay) < 1e-5 ? 0 : (vel.dTy ?? 0) * decay,
     dTz: Math.abs(vel.dTz * decay) < 1e-5 ? 0 : vel.dTz * decay,
   };
   const active =
@@ -184,16 +246,17 @@ export function stepDamping(
     nextVel.dPitch !== 0 ||
     nextVel.dLogDist !== 0 ||
     nextVel.dTx !== 0 ||
+    (nextVel.dTy ?? 0) !== 0 ||
     nextVel.dTz !== 0;
 
   return {
-    cam: { ...cam, yaw: nextYaw, pitch: nextPitch, dist: nextDist, tx: nextTx, tz: nextTz },
+    cam: nextCam,
     vel: active ? nextVel : ZERO_VEL,
     active,
   };
 }
 
-/* ---------------------------------------------------------------- v33b · zoom + pan atomici (pizzico mobile) */
+/* ---------------------------------------------------------------- v33b/v37 · zoom + pan atomici 360° */
 
 export function applyZoomAt(
   cam: Cam,
@@ -207,36 +270,29 @@ export function applyZoomAt(
   lockedFocus: boolean,
 ): Cam {
   const d2 = Math.min(dMax, Math.max(dMin, cam.dist / factor));
-  const r = cam.dist / d2;
   if (lockedFocus) return { ...cam, dist: d2 };
-  const { right, up, back } = cameraBasis(cam.yaw, cam.pitch, cam.roll);
-  const C = [cam.tx + cam.dist * back[0], cam.dist * back[1], cam.tz + cam.dist * back[2]];
+  const { right, up } = camBasis(cam);
   const ux = (sx - center.cx) / focal;
   const uy = -(sy - center.cy) / focal;
-  const dir = [
-    -back[0] + right[0] * ux + up[0] * uy,
-    -back[1] + right[1] * ux + up[1] * uy,
-    -back[2] + right[2] * ux + up[2] * uy,
-  ];
-  let px = cam.tx;
-  let pz = cam.tz;
-  if (dir[1] < -1e-6) {
-    const t = -C[1] / dir[1];
-    px = C[0] + dir[0] * t;
-    pz = C[2] + dir[2] * t;
-  }
-  return { ...cam, dist: d2, tx: px + (cam.tx - px) / r, tz: pz + (cam.tz - pz) / r, stage: 0 };
+  // Sposta il target sul piano focale perpendicolare alla vista: funziona a 360° senza singolarità sull'eclittica.
+  const shift = cam.dist - d2;
+  return {
+    ...cam,
+    dist: d2,
+    tx: cam.tx + (right[0] * ux + up[0] * uy) * shift,
+    ty: (cam.ty ?? 0) + (right[1] * ux + up[1] * uy) * shift,
+    tz: cam.tz + (right[2] * ux + up[2] * uy) * shift,
+    stage: 0,
+  };
 }
 
 export function applyPanBy(cam: Cam, focal: number, dx: number, dy: number): Cam {
-  const { right, up } = cameraBasis(cam.yaw, cam.pitch, cam.roll);
-  const fwd = [up[0], 0, up[2]];
-  const fl = Math.hypot(fwd[0], fwd[2]) || 1;
+  const { right, up } = camBasis(cam);
   const s = cam.dist / focal;
-  const kk = 1 / Math.max(0.2, Math.sin((Math.max(8, cam.pitch) * Math.PI) / 180));
   return {
     ...cam,
-    tx: cam.tx - (right[0] * dx - (fwd[0] / fl) * dy * kk) * s,
-    tz: cam.tz - (right[2] * dx - (fwd[2] / fl) * dy * kk) * s,
+    tx: cam.tx - (right[0] * dx - up[0] * dy) * s,
+    ty: (cam.ty ?? 0) - (right[1] * dx - up[1] * dy) * s,
+    tz: cam.tz - (right[2] * dx - up[2] * dy) * s,
   };
 }

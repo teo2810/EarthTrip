@@ -104,6 +104,10 @@ export type SolarView = {
   tz?: number;
   /** v32 · rotazione della camera attorno all'asse di vista (gradi): serve alla transizione dal globo (nord in alto). */
   roll?: number;
+  /** v37 · quota eclittica del punto inquadrato (unità f, 0 sul piano dell'eclittica). */
+  ty?: number;
+  /** v37 · orientamento camera come quaternione unitario [x, y, z, w] per rotazione libera a 360° senza gimbal lock. */
+  q?: Quat;
 };
 
 /** Distanza predefinita della camera 3D (unità f, Nettuno = 1): prospettiva leggera, come la Terra vista da lontano. */
@@ -114,8 +118,78 @@ export const PITCH_MAX = 90;
 
 export type Projected = { x: number; y: number; /** Fattore di prospettiva: > 1 più vicino della media. */ s: number; /** Profondità. */ z: number };
 
+/** Quaternione unitario [x, y, z, w] per orientamento camera 360° senza gimbal lock (v37). */
+export type Quat = readonly [number, number, number, number];
+export type Basis3 = {
+  right: readonly [number, number, number];
+  up: readonly [number, number, number];
+  back: readonly [number, number, number];
+};
+
+export function quatNorm(q: Quat): Quat {
+  const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
+}
+
+export function quatMul(a: Quat, b: Quat): Quat {
+  const [ax, ay, az, aw] = a;
+  const [bx, by, bz, bw] = b;
+  return [
+    aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz,
+  ];
+}
+
+export function quatAxisAngle(axis: readonly [number, number, number], deg: number): Quat {
+  const half = (deg * Math.PI) / 360;
+  const s = Math.sin(half);
+  const l = Math.hypot(axis[0], axis[1], axis[2]) || 1;
+  return [axis[0] / l * s, axis[1] / l * s, axis[2] / l * s, Math.cos(half)];
+}
+
+/** Converte una base ortonormale destrorsa (colonne right, up, back) in quaternione unitario (metodo di Shepperd). */
+export function quatFromBasis(
+  right: readonly [number, number, number],
+  up: readonly [number, number, number],
+  back: readonly [number, number, number],
+): Quat {
+  const m00 = right[0], m01 = up[0], m02 = back[0];
+  const m10 = right[1], m11 = up[1], m12 = back[1];
+  const m20 = right[2], m21 = up[2], m22 = back[2];
+  const tr = m00 + m11 + m22;
+  let x: number, y: number, z: number, w: number;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    w = 0.25 * s;
+    x = (m21 - m12) / s;
+    y = (m02 - m20) / s;
+    z = (m10 - m01) / s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    w = (m21 - m12) / s;
+    x = 0.25 * s;
+    y = (m01 + m10) / s;
+    z = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    w = (m02 - m20) / s;
+    x = (m01 + m10) / s;
+    y = 0.25 * s;
+    z = (m12 + m21) / s;
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+    w = (m10 - m01) / s;
+    x = (m02 + m20) / s;
+    y = (m12 + m21) / s;
+    z = 0.25 * s;
+  }
+  return quatNorm([x, y, z, w]);
+}
+
 /** Base della camera 3D: destra, alto, verso la camera (assi del mondo: X, Y = polo nord dell'eclittica, Z). */
-export function cameraBasis(yawDeg: number, pitchDeg: number, rollDeg = 0) {
+export function cameraBasis(yawDeg: number, pitchDeg: number, rollDeg = 0): Basis3 {
   const y = (yawDeg * Math.PI) / 180;
   const p = (pitchDeg * Math.PI) / 180;
   const sy = Math.sin(y), cy = Math.cos(y), sp = Math.sin(p), cp = Math.cos(p);
@@ -132,11 +206,83 @@ export function cameraBasis(yawDeg: number, pitchDeg: number, rollDeg = 0) {
   };
 }
 
+export function quatFromEuler(yawDeg: number, pitchDeg: number, rollDeg = 0): Quat {
+  const { right, up, back } = cameraBasis(yawDeg, pitchDeg, rollDeg);
+  return quatFromBasis(right, up, back);
+}
+
+export function basisFromQuat(q: Quat): Basis3 {
+  const [x, y, z, w] = quatNorm(q);
+  const xx = x * x, yy = y * y, zz = z * z;
+  const xy = x * y, xz = x * z, yz = y * z;
+  const wx = w * x, wy = w * y, wz = w * z;
+  return {
+    right: [1 - 2 * (yy + zz), 2 * (xy + wz), 2 * (xz - wy)] as const,
+    up: [2 * (xy - wz), 1 - 2 * (xx + zz), 2 * (yz + wx)] as const,
+    back: [2 * (xz + wy), 2 * (yz - wx), 1 - 2 * (xx + yy)] as const,
+  };
+}
+
+/** Estrae yaw/pitch/roll indicativi da un quaternione (pitch in [-90, 90] = elevazione del vettore back). */
+export function eulerFromQuat(q: Quat): { yaw: number; pitch: number; roll: number } {
+  const { right, up, back } = basisFromQuat(q);
+  const pitch = (Math.asin(Math.max(-1, Math.min(1, back[1]))) * 180) / Math.PI;
+  const yaw = (Math.atan2(back[0], back[2]) * 180) / Math.PI;
+  const base = cameraBasis(yaw, pitch, 0);
+  const dotR = right[0] * base.right[0] + right[1] * base.right[1] + right[2] * base.right[2];
+  const dotU = right[0] * base.up[0] + right[1] * base.up[1] + right[2] * base.up[2];
+  const roll = (Math.atan2(dotU, dotR) * 180) / Math.PI;
+  void up;
+  return { yaw, pitch, roll };
+}
+
+/** Rotazione incrementale 360° libera sugli assi locali della camera (nessun blocco sui poli, nessun gimbal lock). */
+export function orbitQuat(q: Quat, dYawDeg: number, dPitchDeg: number): Quat {
+  let out = q;
+  if (dYawDeg) out = quatMul(out, quatAxisAngle([0, 1, 0], dYawDeg));
+  if (dPitchDeg) out = quatMul(out, quatAxisAngle([1, 0, 0], -dPitchDeg));
+  return quatNorm(out);
+}
+
+/** Interpolazione sferica (SLERP) per la via più corta tra due quaternioni unitari. */
+export function slerpQuat(a: Quat, b: Quat, t: number): Quat {
+  const qa = quatNorm(a);
+  let qb = quatNorm(b);
+  let dot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+  if (dot < 0) {
+    dot = -dot;
+    qb = [-qb[0], -qb[1], -qb[2], -qb[3]];
+  }
+  if (dot > 0.9995) {
+    return quatNorm([
+      qa[0] + (qb[0] - qa[0]) * t,
+      qa[1] + (qb[1] - qa[1]) * t,
+      qa[2] + (qb[2] - qa[2]) * t,
+      qa[3] + (qb[3] - qa[3]) * t,
+    ]);
+  }
+  const theta0 = Math.acos(Math.max(-1, Math.min(1, dot)));
+  const sin0 = Math.sin(theta0);
+  const s0 = Math.sin((1 - t) * theta0) / sin0;
+  const s1 = Math.sin(t * theta0) / sin0;
+  return quatNorm([
+    qa[0] * s0 + qb[0] * s1,
+    qa[1] * s0 + qb[1] * s1,
+    qa[2] * s0 + qb[2] * s1,
+    qa[3] * s0 + qb[3] * s1,
+  ]);
+}
+
+/** Base della vista corrente (quaternione v37 se presente, altrimenti angoli Euler). */
+export function viewBasis(v: Pick<SolarView, "yaw" | "pitch" | "roll" | "q">): Basis3 {
+  return v.q ? basisFromQuat(v.q) : cameraBasis(v.yaw ?? 0, v.pitch ?? 90, v.roll ?? 0);
+}
+
 /** Punto del mondo (unità f) → pixel, con la camera 3D della vista (pinhole: a distanza `dist` vale la scala k·Rx). */
 export function project3(X: number, Y: number, Z: number, v: SolarView): Projected {
   const D = v.dist ?? CAM_DIST;
-  const { right, up, back } = cameraBasis(v.yaw ?? 0, v.pitch ?? 90, v.roll ?? 0);
-  const dx = X - (v.tx ?? 0), dy = Y, dz = Z - (v.tz ?? 0);
+  const { right, up, back } = viewBasis(v);
+  const dx = X - (v.tx ?? 0), dy = Y - (v.ty ?? 0), dz = Z - (v.tz ?? 0);
   const xc = dx * right[0] + dy * right[1] + dz * right[2];
   const yc = dx * up[0] + dy * up[1] + dz * up[2];
   // v32: soglia proporzionale alla distanza (in scala reale la camera arriva a pochi milionesimi di f).
@@ -149,6 +295,24 @@ export function project3(X: number, Y: number, Z: number, v: SolarView): Project
 export function polarToWorld(lonDeg: number, f: number): { X: number; Z: number } {
   const t = (-lonDeg * Math.PI) / 180;
   return { X: f * Math.cos(t), Z: f * Math.sin(t) };
+}
+
+/** v37 · Coordinate eliocentriche 3D (longitudine, latitudine eclittica, raggio f) → mondo 3D. Con flat=true proietta su Y=0. */
+export function polarToWorld3(lonDeg: number, latDeg: number, f: number, flat = false): { X: number; Y: number; Z: number } {
+  const t = (-lonDeg * Math.PI) / 180;
+  if (flat || !latDeg) return { X: f * Math.cos(t), Y: 0, Z: f * Math.sin(t) };
+  const b = (latDeg * Math.PI) / 180;
+  const cb = Math.cos(b);
+  return { X: f * cb * Math.cos(t), Y: f * Math.sin(b), Z: f * cb * Math.sin(t) };
+}
+
+/** v37 · Stato eliocentrico → coordinate 3D nel mondo (scala compressa o reale 1:1, orbite 3D reali o appiattite). */
+export function helioToWorld(
+  s: { lonDeg: number; latDeg?: number; rAu: number },
+  mode: SolarScale,
+  flat = false,
+): { X: number; Y: number; Z: number } {
+  return polarToWorld3(s.lonDeg, s.latDeg ?? 0, scaleRadius(s.rAu, mode), flat);
 }
 
 export function is3d(v: SolarView): boolean {
@@ -385,13 +549,15 @@ export const SUN_INFO: SunInfo = {
 };
 
 
-export type HelioState = { x: number; y: number; z: number; lonDeg: number; rAu: number };
+export type HelioState = { x: number; y: number; z: number; lonDeg: number; latDeg: number; rAu: number };
 
 const EQJ_TO_ECL = Rotation_EQJ_ECL();
 
 function toState(x: number, y: number, z: number): HelioState {
+  const rAu = Math.hypot(x, y, z);
   const lon = (Math.atan2(y, x) * 180) / Math.PI;
-  return { x, y, z, lonDeg: ((lon % 360) + 360) % 360, rAu: Math.hypot(x, y, z) };
+  const latDeg = rAu > 0 ? (Math.asin(Math.max(-1, Math.min(1, z / rAu))) * 180) / Math.PI : 0;
+  return { x, y, z, lonDeg: ((lon % 360) + 360) % 360, latDeg, rAu };
 }
 
 /** Posizione eliocentrica nell'eclittica J2000 (UA). */
@@ -406,13 +572,13 @@ export function earthDistanceMkm(body: Body, date: Date): number {
   return (Math.hypot(v.x, v.y, v.z) * AU_KM) / 1e6;
 }
 
-/** Percorso di un'orbita: n punti lungo un periodo siderale a partire da `date`, chiuso sul primo punto. */
-export function orbitPath(planet: Planet, date: Date, n = 120): { lonDeg: number; rAu: number }[] {
-  const out: { lonDeg: number; rAu: number }[] = [];
+/** Percorso 3D di un'orbita: n punti lungo un periodo siderale a partire da `date`, chiuso sul primo punto. */
+export function orbitPath(planet: Planet, date: Date, n = 120): { lonDeg: number; latDeg: number; rAu: number }[] {
+  const out: { lonDeg: number; latDeg: number; rAu: number }[] = [];
   for (let i = 0; i < n; i += 1) {
     const t = new Date(date.getTime() + (planet.periodDays * 86_400_000 * i) / n);
     const s = helioState(planet.body, t);
-    out.push({ lonDeg: s.lonDeg, rAu: s.rAu });
+    out.push({ lonDeg: s.lonDeg, latDeg: s.latDeg, rAu: s.rAu });
   }
   out.push(out[0]);
   return out;
