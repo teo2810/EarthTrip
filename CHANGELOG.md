@@ -1,5 +1,11 @@
 # Changelog
 
+## v36 — Nuova scheda PNG del tabellone (1080×1350)
+- **«Immagine»** (`src/earth/arcade-lb-image.ts`): nuova scheda 1080×1350 (4:5) fedele al concept di Lui, generata su canvas offline senza librerie: badge `DIFENDI LA TERRA`, `EARTHTRIP` dorato, `HIGH SCORES`, Hero dorata #1 con trofeo vettoriale (`RECORD #1 · CAMPIONE`, sigla, punti `4.200 PT`, `ONDA N`), orizzonte terrestre con torrette, laser, griglia prospettica e scanline CRT, footer `SFIDAMI SU teo2810.github.io/EarthTrip`.
+- Adattamento per numero di record: 1 record con la Hero centrata sopra l'arco terrestre; 2–5 record con righe ariose #02–#05 e barre energia proporzionali al #1; 6–10 record con #02–#10 su due colonne compatte. Punteggi fino a `999.999.999` e ondate fino a 9999 senza sovrapposizioni (corpo ridotto, barra omessa se manca spazio); 0 righe mostra «NESSUN RECORD ANCORA» senza errori.
+- Vista «Condiviso»: il badge diventa `DIFENDI LA TERRA · TABELLONE CONDIVISO`; record locali invariati. Nome file `earthtrip-record.png` e flussi di condivisione/download invariati.
+- Build `docs/app-v36.js`, service worker `earthtrip-v36`.
+
 ## v35 — Condivisione del tabellone arcade (link e immagine)
 - **Link `#lb=...`** (`src/earth/arcade-lb-share.ts`): top 10 codificato in base64url compatto (sigla, punti, ondata), decodifica rigorosa (max 10 righe, sigle 1–3 caratteri A-Z0-9, punti 0–999.999.999, ondata 1–9999, ordinamento decrescente, nessun HTML/script).
 - **«Condividi link»**: condivisione nativa `navigator.share` se disponibile (annullamento silenzioso), altrimenti copia negli appunti con fallback classico e messaggio «Link copiato».
