@@ -39,10 +39,28 @@ export function solarOrderPos(id: SolarFocusId): { index: number; total: number 
  * Limiti di zoom sicuri per ogni corpo (unità f):
  * impedisce alla camera di entrare nella sfera, negli anelli (Saturno) o di perdersi nel vuoto.
  */
+/** Vista per i limiti di zoom legati allo schermo: focale in px e lato minore del viewport in px. */
+export type ZoomView = { focalPx: number; minSidePx: number };
+
+/** Raggio del bagliore del Sole in raggi solari (sprite three.js: scala = diametro 6,4 · rSun). */
+export const SUN_GLOW_RATIO = 3.2;
+
+/** Distanza camera a cui un'estensione (raggio, unità f) occupa la frazione «fill» del lato minore. */
+function fitDist(extentF: number, view: ZoomView | undefined, fill: number): number {
+  if (!view || !(view.focalPx > 0) || !(view.minSidePx > 0)) return 0;
+  return (extentF * view.focalPx) / (fill * view.minSidePx);
+}
+
+/**
+ * Limiti di zoom sicuri per ogni corpo (unità f):
+ * impedisce alla camera di entrare nella sfera, negli anelli (Saturno) o di perdersi nel vuoto.
+ * v34b: con «view», Saturno (anelli interi) e Sole (disco + alone) restano inquadrati anche allo zoom massimo.
+ */
 export function bodyZoomLimits(
   focus: SolarFocusId | null,
   dist: SolarScale,
   moonRadiusKm?: number,
+  view?: ZoomView,
 ): { min: number; max: number } {
   const max = CAM_DIST * 2.5;
   if (moonRadiusKm != null && moonRadiusKm > 0) {
@@ -54,13 +72,16 @@ export function bodyZoomLimits(
   }
   if (focus === "sun") {
     const sr = bodyRadiusF(SUN.radiusKm, dist);
-    return { min: sr * 2.25, max };
+    // disco + alone come nell'inquadratura «Inquadra» (disco ≈ 68% del lato minore): niente zoom dentro il plasma
+    return { min: Math.max(sr * 2.25, fitDist(sr * 1.18, view, 0.36)), max };
   }
   const b = BODIES[focus];
   const pr = bodyRadiusF(b.radiusKm, dist);
   const hasVisibleRings = b.rings.some((r) => r.opacity > 0.5);
   const ringSafe = hasVisibleRings ? pr * ringOuterRatio(b) * 1.18 : 0;
-  return { min: Math.max(pr * 2.15, ringSafe), max };
+  // anelli interi con margine: diametro degli anelli al massimo ~84% del lato minore
+  const ringFramed = hasVisibleRings ? fitDist(pr * ringOuterRatio(b) * 1.1, view, 0.42) : 0;
+  return { min: Math.max(pr * 2.15, ringSafe, ringFramed), max };
 }
 
 /**

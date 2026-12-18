@@ -3271,3 +3271,11 @@
     transition: none;
   }
 }
+
+/* v34b · QA giro 1: lo sheet «Controlli» sta sopra le icone d'angolo (z 13); le pillole inferiori si nascondono mentre è aperto */
+.et-root .et-sheet.is-open { z-index: 20; }
+.et-root:has(.et-sheet.is-open) .et-corner.is-bl,
+.et-root:has(.et-sheet.is-open) .et-corner.is-br {
+  visibility: hidden;
+  pointer-events: none;
+}

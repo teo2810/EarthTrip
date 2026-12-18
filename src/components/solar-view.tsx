@@ -643,7 +643,7 @@ export function SolarView({ date, missions, dist, near, far, onEarthView, phase 
 
   /* ---------------------------------------------------------------- zoom */
   const moonLimKm = sel?.kind === "moon" ? MOON_BY_ID[sel.id].radiusKm : undefined;
-  const zoomLim = bodyZoomLimits(focus, dist, focus ? undefined : moonLimKm);
+  const zoomLim = bodyZoomLimits(focus, dist, focus ? undefined : moonLimKm, { focalPx: focal, minSidePx: Math.min(size.w, size.h) });
   const dMin = zoomLim.min;
   const dMax = zoomLim.max;
   const dMinRef = useRef(dMin);

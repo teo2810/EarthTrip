@@ -99,3 +99,24 @@ test("showSecondaryLabel dirada etichette secondarie in vista d'insieme ma mostr
   assert.equal(showSecondaryLabel("moon", 1.5, false, false), false);
   assert.equal(showSecondaryLabel("moon", 2.5, false, false), true);
 });
+
+test("v34b: con la vista, zoom massimo di Saturno e Sole lascia anelli e alone dentro lo schermo", () => {
+  // 1440x900: focale tipica ~ (lato minore) ; usiamo valori plausibili e controlliamo la proporzione
+  for (const [focalPx, minSidePx] of [[2600, 900], [1500, 640], [1200, 390]] as const) {
+    const view = { focalPx, minSidePx };
+    const sat = bodyZoomLimits("saturno", "log", undefined, view);
+    const ringR = bodyRadiusF(BODIES.saturno.radiusKm, "log") * ringOuterRatio(BODIES.saturno);
+    const ringDiamPx = (2 * ringR * focalPx) / sat.min;
+    assert.ok(ringDiamPx <= 0.86 * minSidePx, "anelli di Saturno interi allo zoom massimo");
+    assert.ok(sat.min > bodyZoomLimits("saturno", "log").min, "più lontano del vecchio limite");
+
+    const sun = bodyZoomLimits("sun", "log", undefined, view);
+    const discDiamPx = (2 * bodyRadiusF(SUN.radiusKm, "log") * focalPx) / sun.min;
+    assert.ok(discDiamPx <= 0.62 * minSidePx, "disco solare con alone attorno, senza riempire lo schermo");
+    assert.ok(sun.min > bodyZoomLimits("sun", "log").min);
+  }
+  // senza vista: comportamento precedente invariato
+  assert.ok(Math.abs(bodyZoomLimits("sun", "log").min - bodyRadiusF(SUN.radiusKm, "log") * 2.25) < 1e-12);
+  // altri pianeti non cambiano
+  assert.equal(bodyZoomLimits("giove", "log", undefined, { focalPx: 2600, minSidePx: 900 }).min, bodyZoomLimits("giove", "log").min);
+});
