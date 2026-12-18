@@ -1,5 +1,13 @@
 # Changelog
 
+## v35 — Condivisione del tabellone arcade (link e immagine)
+- **Link `#lb=...`** (`src/earth/arcade-lb-share.ts`): top 10 codificato in base64url compatto (sigla, punti, ondata), decodifica rigorosa (max 10 righe, sigle 1–3 caratteri A-Z0-9, punti 0–999.999.999, ondata 1–9999, ordinamento decrescente, nessun HTML/script).
+- **«Condividi link»**: condivisione nativa `navigator.share` se disponibile (annullamento silenzioso), altrimenti copia negli appunti con fallback classico e messaggio «Link copiato».
+- **Vista «Condiviso»**: aprire un link `#lb=...` (all'avvio o con `hashchange`) apre il tabellone sulla scheda «Condiviso», separata da «I tuoi record»; i record locali non vengono mai modificati. Chiusura (×, CHIUDI, Esc, clic fuori) pulisce il fragment con `history.replaceState`. Link corrotti o vuoti: avviso «LINK DEL TABELLONE NON VALIDO», nessun errore.
+- **«Immagine»** (`src/earth/arcade-lb-image.ts`): PNG 900×1120 in stile CRT arcade generato su canvas (titoli, top 10, primo posto evidenziato, footer `teo2810.github.io/EarthTrip`). Su dispositivi con file-sharing apre la condivisione nativa con il PNG; su desktop scarica `earthtrip-record.png` e, se possibile, lo copia negli appunti, con messaggio di esito.
+- Barra azioni in fondo alla modale (target ≥44 px), disabilitata se il tabellone mostrato è vuoto; nella vista «Condiviso» condivide il tabellone mostrato. Azioni sempre visibili: scorre solo l'elenco; in orizzontale (altezza ≤30rem) elenco su due colonne.
+- Build `docs/app-v35.js`, service worker `earthtrip-v35`.
+
 ## v34 — Interfaccia smartphone immersiva, Difesa mobile e navigazione Sistema solare
 - **Interfaccia immersiva**: scena 3D sempre a schermo intero (overlay semitrasparenti blur su dock, Astro, pannelli e schede), auto-hide comandi dopo 3,5 s di inattività con risveglio al primo tocco (le schede aperte dall'utente non si chiudono a tempo), 4 icone d'angolo sempre visibili ed espandibili (LIVE, orario, coordinate, telemetria), tasto «Modalità immersiva» con uscita discreta o tocco/Esc, gesti mobile sicuri (1 dito orbita, 2 dita pizzico + pan, maniglia inferiore facoltativa).
 - **Difendi la Terra su mobile**: HUD minimale semitrasparente in alto (Pausa, HP, punti sempre visibili; extra espandibili e attenuati durante la mira), mira diretta con tocco a camera bloccata, menu Pausa con Riprendi, Suoni on/off, Guida rapida, Ricomincia ed Esci.

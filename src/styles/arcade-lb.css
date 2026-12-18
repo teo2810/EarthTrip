@@ -235,3 +235,196 @@
     animation: none;
   }
 }
+
+/* v35 · condivisione tabellone: schede Condiviso / I tuoi record + barra azioni */
+.et-arcade-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  margin: 0 0 0.7rem;
+}
+
+.et-arcade-tabs button {
+  min-height: 2.75rem;
+  padding: 0.35rem 0.4rem;
+  background: transparent;
+  border: 1px solid rgb(0 255 159 / 0.45);
+  border-radius: 0.2rem;
+  color: #00ff9f;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.et-arcade-tabs button.is-active {
+  opacity: 1;
+  color: #ffd700;
+  border-color: #ffd700;
+  background: rgb(255 215 0 / 0.1);
+  text-shadow: 0 0 8px rgb(255 215 0 / 0.6);
+}
+
+.et-arcade-invalid {
+  margin: 0;
+  padding: 1.1rem 0.5rem;
+  text-align: center;
+  color: #ff5a7a;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 8px rgb(255 90 122 / 0.6);
+}
+
+.et-arcade-share {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 0.35rem 0.5rem;
+  margin-top: 0.8rem;
+  padding-top: 0.7rem;
+  border-top: 1px dashed rgb(0 255 159 / 0.45);
+}
+
+.et-arcade-share button {
+  min-height: 2.75rem;
+  min-width: 0;
+  padding: 0.4rem 0.5rem;
+  background: rgb(0 255 159 / 0.08);
+  border: 1px solid #00ff9f;
+  border-radius: 0.2rem;
+  color: #00ff9f;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.et-arcade-share button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.et-arcade-share button:disabled:hover {
+  background: transparent;
+}
+
+.et-arcade-feedback {
+  grid-column: 1 / -1;
+  margin: 0;
+  min-height: 1.1rem;
+  text-align: center;
+  font-size: 0.76rem;
+  letter-spacing: 0.06em;
+  color: #ffd700;
+  text-shadow: 0 0 6px rgb(255 215 0 / 0.55);
+}
+
+.et-arcade-card footer {
+  margin-top: 0.55rem;
+}
+
+.et-arcade-card footer button {
+  min-height: 2.75rem;
+}
+
+@media (max-height: 30rem) {
+  .et-arcade-share {
+    margin-top: 0.45rem;
+    padding-top: 0.4rem;
+  }
+  .et-arcade-tabs {
+    margin-bottom: 0.4rem;
+  }
+  .et-arcade-card footer {
+    margin-top: 0.35rem;
+  }
+}
+
+@media (max-width: 23rem) {
+  .et-arcade-share button {
+    font-size: 0.7rem;
+    letter-spacing: 0.03em;
+    padding: 0.4rem 0.25rem;
+  }
+}
+
+/* v35 · barra condivisione sempre raggiungibile: azioni fisse in fondo alla card, scorre solo l'elenco */
+.et-arcade-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.et-arcade-card > header,
+.et-arcade-card > .et-arcade-warn,
+.et-arcade-card > .et-arcade-tabs,
+.et-arcade-card > .et-arcade-share,
+.et-arcade-card > footer {
+  flex: 0 0 auto;
+}
+.et-arcade-card > .et-arcade-list,
+.et-arcade-card > .et-arcade-enter,
+.et-arcade-card > .et-arcade-invalid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (max-height: 30rem) {
+  .et-arcade-card {
+    max-height: 94dvh;
+    padding: 0.5rem 0.85rem;
+  }
+  .et-arcade-card header {
+    margin-bottom: 0.35rem;
+    padding-bottom: 0.3rem;
+  }
+  .et-arcade-list {
+    grid-template-columns: 1fr 1fr;
+    gap: 0.15rem 0.8rem;
+  }
+  .et-arcade-list li.empty {
+    grid-column: 1 / -1;
+  }
+  .et-arcade-share {
+    margin-top: 0.35rem;
+    padding-top: 0.35rem;
+  }
+}
+
+/* v35 · elenco compatto su schermi bassi: 10 righe visibili senza scorrere */
+@media (max-height: 42rem) {
+  .et-arcade-list {
+    gap: 0.18rem;
+  }
+  .et-arcade-list li {
+    padding-top: 0.08rem;
+    padding-bottom: 0.08rem;
+    font-size: 0.86rem;
+  }
+  .et-arcade-card header {
+    margin-bottom: 0.5rem;
+  }
+}
+@media (max-height: 30rem) {
+  .et-arcade-list {
+    grid-auto-flow: column;
+    grid-template-rows: repeat(5, auto);
+    gap: 0.1rem 0.8rem;
+  }
+  .et-arcade-list li {
+    font-size: 0.8rem;
+  }
+}
+
+@media (max-height: 42rem) {
+  .et-arcade-list li {
+    line-height: 1.3;
+  }
+  .et-arcade-card {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+}

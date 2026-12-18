@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Axis3d, ChevronDown, Clock, Compass, EyeOff, Gauge, Globe2, Map, Minimize2, Moon, Radio, Satellite, SlidersHorizontal, Trophy, Volume2, VolumeX, X } from "lucide-react";
 import { ArcadeLeaderboard, type PendingScore } from "@/components/arcade-leaderboard";
 import { isHighScore } from "@/earth/arcade-lb";
@@ -67,6 +67,8 @@ export function EarthTrip() {
   } | null>(null);
   const [lbOpen, setLbOpen] = useState(false);
   const [lbPending, setLbPending] = useState<PendingScore | null>(null);
+  // v35 · il link #lb=... apre il tabellone (vista «Condiviso») senza toccare i record locali.
+  const openLbFromLink = useCallback(() => setLbOpen(true), []);
   // v34 · Interfaccia immersiva: auto-hide comandi dopo 3,5 s, icone angolo espandibili, modalità immersiva.
   const [chromeHidden, setChromeHidden] = useState(false);
   const [immersive, setImmersive] = useState(false);
@@ -707,6 +709,7 @@ export function EarthTrip() {
       <ArcadeLeaderboard
         open={lbOpen}
         onClose={() => setLbOpen(false)}
+        onOpenRequest={openLbFromLink}
         pending={lbPending}
         onSaved={() => setLbPending(null)}
       />
